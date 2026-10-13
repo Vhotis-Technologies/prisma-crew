@@ -34,10 +34,10 @@ export interface AvailabilityStateFromServer {
   currentYear?: number;
 }
 
-/** Build default 06:00–20:00 hourly slots for a selected date. */
+/** Build default 09:00–21:00 hourly slots for a selected date. */
 const generateTimeSlots = (): TimeSlot[] => {
   const slots: TimeSlot[] = [];
-  for (let hour = 6; hour <= 20; hour++) {
+  for (let hour = 9; hour <= 21; hour++) {
     const time = `${hour.toString().padStart(2, "0")}:00`;
     slots.push({
       id: `${hour}-00`,
