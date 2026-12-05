@@ -79,7 +79,7 @@ class CrewSupportChatConsumer(AsyncWebsocketConsumer):
         )
         
         await self.accept()
-        logger.info(f"Crew {self.user.email} joined chat thread {self.thread_id}")
+        logger.info("Crew user_id=%s joined chat thread %s", self.user.id, self.thread_id)
     
     async def disconnect(self, close_code):
         """Leave room group on disconnect."""
@@ -89,7 +89,7 @@ class CrewSupportChatConsumer(AsyncWebsocketConsumer):
                 self.channel_name
             )
             if hasattr(self, 'user') and self.user:
-                logger.info(f"Crew {self.user.email} left thread {self.thread_id}")
+                logger.info("Crew user_id=%s left thread %s", self.user.id, self.thread_id)
     
     async def receive(self, text_data):
         """Handle incoming messages from crew."""
@@ -120,7 +120,7 @@ class CrewSupportChatConsumer(AsyncWebsocketConsumer):
                     return
                 # Support API already broadcasts saved messages to the shared group.
         except json.JSONDecodeError:
-            logger.warning(f"Invalid JSON from crew {self.user.email}")
+            logger.warning("Invalid JSON from crew user_id=%s", getattr(self.user, "id", None))
         except Exception as e:
             logger.error(f"Error handling crew message: {e}")
     

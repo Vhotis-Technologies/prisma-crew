@@ -19,6 +19,7 @@ from rest_framework.exceptions import ValidationError
 from main.models import BankAccount, Detailer
 from main.tasks import send_push_notification
 from main.utils.pii_encryption import mask_iban
+from main.utils.uuid_helpers import parse_uuid
 
 
 class BankingView(APIView):
@@ -195,9 +196,12 @@ class BankingView(APIView):
             Success message or 400/404 errors.
         """
         try:
-            account_id = request.data.get('accountId')
-            if not account_id:
-                return Response({"error": "Account ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            account_id = parse_uuid(request.data.get('accountId'))
+            if account_id is None:
+                return Response(
+                    {"error": "Account ID is required", "code": "invalid_uuid"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             try:
                 bank_account = BankAccount.objects.get(id=account_id, detailer__user=request.user)
@@ -226,9 +230,12 @@ class BankingView(APIView):
             Success message; sends security push notification.
         """
         try:
-            account_id = request.data.get('accountId')
-            if not account_id:
-                return Response({"error": "Account ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            account_id = parse_uuid(request.data.get('accountId'))
+            if account_id is None:
+                return Response(
+                    {"error": "Account ID is required", "code": "invalid_uuid"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             try:
                 bank_account = BankAccount.objects.get(id=account_id, detailer__user=request.user)

@@ -28,6 +28,11 @@ from django.utils import timezone
 from django.db import transaction
 from main.tasks import send_booking_confirmation_email, send_push_notification, create_notification, publish_job_acceptance
 from main.utils.observability import log_timed
+from main.utils.uuid_helpers import parse_uuid
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class BookingView(APIView):
     """
@@ -127,13 +132,17 @@ class BookingView(APIView):
         from main.models import ValetDayBlock
         from main.utils.valet_blocks import job_occupied_minutes
 
-        detailer_id = str(data.get("detailer_id") or "").strip()
+        detailer_raw = data.get("detailer_id")
         valet_day_id = str(data.get("valet_day_id") or "").strip()
-        if not detailer_id or not valet_day_id:
-            return Response({"error": "detailer_id and valet_day_id are required."}, status=400)
+        detailer_id = parse_uuid(detailer_raw)
+        if detailer_id is None or not valet_day_id:
+            return Response(
+                {"error": "detailer_id and valet_day_id are required.", "code": "invalid_uuid"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             detailer = Detailer.objects.select_related("user").get(pk=detailer_id)
-        except (Detailer.DoesNotExist, ValueError, TypeError):
+        except Detailer.DoesNotExist:
             return Response({"success": False, "error": "That detailer is not available."}, status=400)
         try:
             service_type = resolve_service_type(data.get("service_type"))
@@ -276,13 +285,18 @@ class BookingView(APIView):
 
             try:
                 data = request.data
-                print(f"booking data: {data}")
-            except:
+            except Exception:
                 data = {}
-            pass
 
             request_id = data.get("request_id") if isinstance(data, dict) else None
             handler_started = time_mod.monotonic()
+            booking_ref_hint = (data.get("booking_reference") if isinstance(data, dict) else None) or ""
+            logger.info(
+                "job_assign_received booking_reference=%s request_id=%s direct_assign=%s",
+                booking_ref_hint,
+                request_id or "",
+                bool(isinstance(data, dict) and data.get("direct_assign")),
+            )
             if isinstance(data, dict) and data.get("direct_assign"):
                 return self._create_valet_job(data, request_id, handler_started)
 
@@ -471,10 +485,14 @@ class BookingView(APIView):
                 job.detailers.set(detailers_to_assign)
                 # Jobs block times via get_timeslots (we subtract existing jobs); no Availability row needed
             except Exception as e:
-                pass
-                return Response({
-                    "error": f"Error creating job: {str(e)}"
-                }, status=status.HTTP_400_BAD_REQUEST)
+                logger.exception(
+                    "job_create_failed booking_reference=%s",
+                    data.get("booking_reference") if isinstance(data, dict) else "",
+                )
+                return Response(
+                    {"error": "Error creating job.", "code": "job_create_failed"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             
             # Store addon names from client (list of strings)
             addon_list = data.get('addons') or []
@@ -542,6 +560,12 @@ class BookingView(APIView):
                 job.booking_reference,
                 assigned_detailers_payload,
                 request_id=request_id,
+            )
+            logger.info(
+                "job_assigned booking_reference=%s detailer_count=%s request_id=%s mode=single",
+                job.booking_reference,
+                len(assigned_detailers_payload),
+                request_id or "",
             )
             log_timed(
                 "booking.create_booking",
@@ -712,11 +736,14 @@ class BookingView(APIView):
             # Debug: so we can verify capacity matches (max slots = window_minutes // slot_length per detailer)
             max_slots_per_detailer = window_minutes // slot_length_minutes
             total_capacity = max_slots_per_detailer * suggested_team_size
-            print(
-                f"[create_bulk_booking] window: start_time={start_time_str} end_time={end_time_str} "
-                f"effective_start_min={effective_start_minutes} end_min={end_minutes} "
-                f"window_minutes={window_minutes} slot_len={slot_length_minutes} vehicles={number_of_vehicles} "
-                f"team_size={suggested_team_size} max_slots_per_detailer={max_slots_per_detailer} total_capacity={total_capacity}"
+            logger.info(
+                "bulk_booking_window booking_reference=%s window_minutes=%s slot_len=%s vehicles=%s team_size=%s capacity=%s",
+                booking_reference,
+                window_minutes,
+                slot_length_minutes,
+                number_of_vehicles,
+                suggested_team_size,
+                total_capacity,
             )
 
             def minutes_since_midnight(t):
@@ -851,9 +878,11 @@ class BookingView(APIView):
                 team_pool = detailers_by_capacity[:1]  # Client chose one detailer; only use first until we expand below
             else:
                 team_pool = detailers_by_capacity[:suggested_team_size] if suggested_team_size >= 1 else detailer_list
-            print(
-                f"[create_bulk_booking] single_detailer_assignment={single_detailer_assignment is not None} "
-                f"team_pool size={len(team_pool)} detailer_ids={[d.id for d in team_pool]}"
+            logger.info(
+                "bulk_booking_team booking_reference=%s single_detailer=%s team_size=%s",
+                booking_reference,
+                single_detailer_assignment is not None,
+                len(team_pool),
             )
 
             created_jobs = []
@@ -862,7 +891,12 @@ class BookingView(APIView):
                 if single_detailer_assignment is not None:
                     assignee, first_block_start = single_detailer_assignment
                     first_job_start_min = first_block_start + travel_interval
-                    print(f"[create_bulk_booking] assigning all {number_of_vehicles} vehicles to single detailer id={assignee.id}")
+                    logger.info(
+                        "job_assigned booking_reference=%s detailer=%s vehicles=%s mode=single",
+                        booking_reference,
+                        assignee.id,
+                        number_of_vehicles,
+                    )
                     for i in range(number_of_vehicles):
                         slot_min = first_job_start_min + i * slot_length_minutes
                         slot_time = time(slot_min // 60, slot_min % 60)
@@ -928,15 +962,11 @@ class BookingView(APIView):
                                     team_pool = detailers_by_capacity[:len(team_pool) + 1]
                                     continue
                                 # Debug: log why we failed (remaining free intervals per detailer)
-                                remaining = {did: intervals_by_detailer[did] for did in intervals_by_detailer}
-                                print(
-                                    f"[create_bulk_booking] CAPACITY FAILED at slot {i + 1}/{number_of_vehicles} ref={booking_reference} "
-                                    f"remaining_intervals_by_detailer={remaining}"
-                                )
-                                import logging
-                                logging.getLogger(__name__).warning(
-                                    "Bulk booking capacity failed at slot %s/%s (ref=%s)",
-                                    i + 1, number_of_vehicles, booking_reference,
+                                logger.warning(
+                                    "bulk_booking_capacity_failed booking_reference=%s slot=%s/%s",
+                                    booking_reference,
+                                    i + 1,
+                                    number_of_vehicles,
                                 )
                                 return Response({
                                     "error": "Not enough detailer capacity to assign all vehicles. Please try a different date or time window."
@@ -978,8 +1008,11 @@ class BookingView(APIView):
                             best_start + slot_length_minutes,
                         )
                         created_jobs.append(job)
-            # All jobs created successfully; send notifications and publish events
-            print(f"[create_bulk_booking] SUCCESS ref={booking_reference} created {len(created_jobs)} jobs")
+            logger.info(
+                "job_assigned booking_reference=%s jobs_created=%s mode=bulk",
+                booking_reference,
+                len(created_jobs),
+            )
             # After successful commit: send notifications and publish events
             for job in created_jobs:
                 assigned = job.primary_detailer

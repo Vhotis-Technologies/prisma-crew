@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 from main.models import Notification
+from main.utils.uuid_helpers import parse_uuid
 
 
 class NotificationsView(APIView):
@@ -110,11 +111,18 @@ class NotificationsView(APIView):
             ``{'success': True}`` or 500 on error.
         """
         try:
-            notification_id = request.data.get('id')
+            notification_id = parse_uuid(request.data.get('id'))
+            if notification_id is None:
+                return Response(
+                    {'error': 'Invalid notification id', 'code': 'invalid_uuid'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             notification = Notification.objects.get(id=notification_id, user=request.user)
             notification.is_read = True
             notification.save()
             return Response({'success': True}, status=status.HTTP_200_OK)
+        except Notification.DoesNotExist:
+            return Response({'error': 'Notification not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -134,8 +142,18 @@ class NotificationsView(APIView):
             if not notification_ids:
                 return Response({'success': True}, status=status.HTTP_200_OK)
 
+            parsed_ids = []
+            for raw in notification_ids:
+                uid = parse_uuid(raw)
+                if uid is None:
+                    return Response(
+                        {'error': 'Invalid notification id', 'code': 'invalid_uuid'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                parsed_ids.append(uid)
+
             Notification.objects.filter(
-                id__in=notification_ids,
+                id__in=parsed_ids,
                 user=request.user,
                 is_read=False
             ).update(is_read=True)
@@ -155,9 +173,17 @@ class NotificationsView(APIView):
             ``{'success': True}`` or 500 on error.
         """
         try:
-            notification = Notification.objects.get(id=request.data['id'], user=request.user)
+            notification_id = parse_uuid(request.data.get('id'))
+            if notification_id is None:
+                return Response(
+                    {'error': 'Invalid notification id', 'code': 'invalid_uuid'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            notification = Notification.objects.get(id=notification_id, user=request.user)
             notification.delete()
             return Response({'success': True}, status=status.HTTP_200_OK)
+        except Notification.DoesNotExist:
+            return Response({'error': 'Notification not found'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

@@ -19,7 +19,12 @@ from main.models import Job, JobImage, JobFleetMaintenance, Detailer
 from main.serializer import JobImageSerializer, JobFleetMaintenanceSerializer, JobSerializer
 from datetime import datetime
 from main.util.media_helper import stable_media_url_for_file
+import logging
+
 from main.tasks import publish_job_started, publish_job_completed
+from main.utils.uuid_helpers import parse_uuid
+
+logger = logging.getLogger(__name__)
 # from channels.layers import get_channel_layer
 # from asgiref.sync import async_to_sync
 # from main.task import send_job_accepted_email
@@ -346,8 +351,14 @@ class AppointmentView(APIView):
             Success message or 400/404 on invalid state.
         """
         try:
+            job_id = parse_uuid(request.data.get('id') if request.data else None)
+            if job_id is None:
+                return Response(
+                    {"error": "Invalid appointment id", "code": "invalid_uuid"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             appointment = Job.objects.filter(
-                id=request.data.get('id')
+                id=job_id
             ).filter(
                 Q(primary_detailer__user=request.user) | Q(detailers__user=request.user)
             ).distinct().first()
@@ -361,9 +372,17 @@ class AppointmentView(APIView):
             # Check if the appointment is accepted before starting
             if appointment.status != 'accepted':
                 return Response({"error": "Appointment must be accepted before starting"}, status=status.HTTP_400_BAD_REQUEST)
-            
+
+            previous = appointment.status
             appointment.status = 'in_progress'
             appointment.save()
+            logger.info(
+                "job_status job=%s booking_reference=%s from=%s to=in_progress detailer=%s",
+                appointment.id,
+                appointment.booking_reference,
+                previous,
+                getattr(appointment.primary_detailer_id, "hex", appointment.primary_detailer_id),
+            )
 
             # trigger the job started to redis
             publish_job_started.delay(appointment.booking_reference)
@@ -391,10 +410,12 @@ class AppointmentView(APIView):
             raw_id = request.data.get('id') if request.data else None
             if raw_id is None:
                 return _bad_request("Missing appointment id")
-            try:
-                job_id = raw_id
-            except (TypeError, ValueError):
-                return _bad_request("Invalid appointment id")
+            job_id = parse_uuid(raw_id)
+            if job_id is None:
+                return Response(
+                    {"error": "Invalid appointment id", "code": "invalid_uuid"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             appointment = Job.objects.filter(
                 id=job_id
@@ -437,8 +458,16 @@ class AppointmentView(APIView):
                     f"Minimum {MAX_SEGMENT_JOB_IMAGES} after exterior images required. Current: {after_exterior_count}"
                 )
 
+            previous = appointment.status
             appointment.status = 'completed'
             appointment.save()
+            logger.info(
+                "job_status job=%s booking_reference=%s from=%s to=completed detailer=%s",
+                appointment.id,
+                appointment.booking_reference,
+                previous,
+                getattr(appointment.primary_detailer_id, "hex", appointment.primary_detailer_id),
+            )
 
             # trigger the job completed to redis
             publish_job_completed.delay(appointment.booking_reference)

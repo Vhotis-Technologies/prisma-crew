@@ -2,11 +2,18 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from main.exception_handlers import json_handler500, ratelimited_handler403
+from main.views.health import HealthView
 from main.views.legal_pages import LegalPrivacyView, LegalTermsView
 
 # from .routing import websocket_urlpatterns
 
+handler403 = ratelimited_handler403
+handler500 = json_handler500
+
 urlpatterns = [
+    path('health', HealthView.as_view(), name='health'),
+    path('health/', HealthView.as_view(), name='health_slash'),
     path('detailer-admin/', admin.site.urls),
     path('api/v1/', include('main.urls')),
     path('legal/privacy/', LegalPrivacyView.as_view(), name='legal_privacy'),

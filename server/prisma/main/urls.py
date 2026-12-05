@@ -30,7 +30,7 @@ from main.views.valet_block import ValetBlockView
 app_name = 'main'
 urlpatterns = [
     path('onboard/<str:action>/', AuthenticationView.as_view(), name='onboard'),
-    # Google Places proxy (public, rate-limited; key stays server-side)
+    # Google Places proxy (public for onboarding, tightly rate-limited; key stays server-side)
     path('places/<str:action>/', PlacesView.as_view(), name='places'),
     path('authentication/login/', CustomTokenObtainPairView.as_view(), name='login'),
     path('authentication/refresh/', TokenRefreshView.as_view(), name='refresh'),
