@@ -185,7 +185,7 @@ export const AvailabilityCalendar: React.FC<AvailabilityCalendarProps> = ({
             border={colors.primary}
             label="Off"
           />
-          <LegendDot color={colors.warning} label="Assigned job" />
+          <LegendDot color={colors.warning} label="Occupied" />
         </View>
       ) : null}
     </View>
