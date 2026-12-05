@@ -2,7 +2,7 @@
 URL routing for the detailer API (v1).
 
 Maps authentication, bookings, appointments, banking, earnings, notifications,
-password reset, and internal support endpoints. Serves media files in DEBUG.
+password reset, Google Places proxy, and internal support endpoints. Serves media files in DEBUG.
 """
 from django.urls import path
 from django.conf import settings
@@ -24,15 +24,20 @@ from main.views.support.support_jobs import SupportJobsView
 from main.views.support.support_payouts import SupportPayoutsView
 from main.views.support.support_crew_chat_notify import SupportCrewChatNotifyView
 from main.views.support_chat import CrewSupportChatView
+from main.views.places import PlacesView
+from main.views.valet_block import ValetBlockView
 
 app_name = 'main'
 urlpatterns = [
     path('onboard/<str:action>/', AuthenticationView.as_view(), name='onboard'),
+    # Google Places proxy (public, rate-limited; key stays server-side)
+    path('places/<str:action>/', PlacesView.as_view(), name='places'),
     path('authentication/login/', CustomTokenObtainPairView.as_view(), name='login'),
     path('authentication/refresh/', TokenRefreshView.as_view(), name='refresh'),
     path('availability/<str:action>/', AvailabilityView.as_view(), name='availability'),
     path('dashboard/<str:action>/', DashboardView.as_view(), name='dashboard'),
     path('booking/<str:action>/', BookingView.as_view(), name='booking'),
+    path('valet-blocks/<str:action>/', ValetBlockView.as_view(), name='valet_blocks'),
     path('appointments/<str:action>/', AppointmentView.as_view(), name='appointments'),
     path('banking/<str:action>/', BankingView.as_view(), name='banking'),
     path('profile/<str:action>/', ProfileView.as_view(), name='profile'),

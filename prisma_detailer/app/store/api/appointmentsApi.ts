@@ -23,6 +23,40 @@ const appointmentsApi = createApi({
         Array.isArray(response) ? response : [],
     }),
 
+    /** Venue jobs for one date: bay, window, and cars in slot order. */
+    getValetDay: builder.query<
+      {
+        date: string;
+        days: {
+          valetDayId: string;
+          venueName: string;
+          bayInstructions: string;
+          windowLabel: string;
+          address: string;
+          carCount: number;
+          jobs: {
+            id: string;
+            start: string;
+            end: string;
+            registration: string;
+            make: string;
+            model: string;
+            color: string;
+            service: string;
+            locationNote: string;
+            status: string;
+          }[];
+        }[];
+      },
+      { date: string }
+    >({
+      query: ({ date }) => ({
+        url: `/api/v1/appointments/get_valet_day/`,
+        method: "GET",
+        params: { date },
+      }),
+    }),
+
     /** Completed and past jobs for the signed-in crew member. */
     getJobHistory: builder.query<
       { jobs: JobCardProps[]; has_more: boolean },
@@ -131,6 +165,7 @@ const appointmentsApi = createApi({
 
 export const {
   useGetAllAppointmentsQuery,
+  useGetValetDayQuery,
   useGetJobHistoryQuery,
   useLazyGetJobHistoryQuery,
   useCompleteAppointmentMutation,

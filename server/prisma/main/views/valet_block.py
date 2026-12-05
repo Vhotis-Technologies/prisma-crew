@@ -1,0 +1,137 @@
+"""
+Client-server API for valet-day blocks.
+
+**Auth:** ``ClientInternalPermission`` (``X-Client-Internal-Key``).
+
+**POST:** ``open_block``, ``release_block``, ``reassign_block``.
+
+Opening checks jobs and other active blocks first. If that check fails, no row is written.
+"""
+from __future__ import annotations
+
+from django.db import IntegrityError, transaction
+from django.utils.dateparse import parse_datetime
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from main.models import Detailer, Job, ValetDayBlock
+from main.permissions import ClientInternalPermission
+from main.utils.valet_blocks import describe_open_conflict
+
+
+def _aware(raw):
+    parsed = parse_datetime(str(raw or "").strip())
+    if parsed is None:
+        return None
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
+class ValetBlockView(APIView):
+    """Create, release, or move the single active block for a valet day."""
+
+    authentication_classes = []
+    permission_classes = [ClientInternalPermission]
+
+    action_handler = {
+        "open_block": "_open_block",
+        "release_block": "_release_block",
+        "reassign_block": "_reassign_block",
+    }
+
+    def post(self, request, *args, **kwargs):
+        action = kwargs.get("action")
+        handler_name = self.action_handler.get(action)
+        if handler_name is None:
+            return Response({"error": "Invalid action"}, status=status.HTTP_400_BAD_REQUEST)
+        return getattr(self, handler_name)(request)
+
+    def _open_block(self, request):
+        valet_day_id = str(request.data.get("valet_day_id") or "").strip()
+        detailer_id = str(request.data.get("detailer_id") or "").strip()
+        starts_at = _aware(request.data.get("starts_at"))
+        ends_at = _aware(request.data.get("ends_at"))
+        if not valet_day_id or not detailer_id or starts_at is None or ends_at is None or ends_at <= starts_at:
+            return Response({"error": "valet_day_id, detailer_id, starts_at, and ends_at are required."}, status=400)
+        try:
+            with transaction.atomic():
+                detailer = Detailer.objects.select_for_update().filter(pk=detailer_id, is_active=True).first()
+                if detailer is None:
+                    return Response({"error": "Detailer is not available."}, status=status.HTTP_400_BAD_REQUEST)
+                existing = (
+                    ValetDayBlock.objects.select_for_update()
+                    .filter(valet_day_id=valet_day_id, status=ValetDayBlock.STATUS_ACTIVE)
+                    .first()
+                )
+                if existing is not None:
+                    return Response(
+                        {"error": "This valet day already has an active block."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                conflict = describe_open_conflict(detailer, starts_at, ends_at)
+                if conflict:
+                    return Response({"error": conflict}, status=status.HTTP_409_CONFLICT)
+                block = ValetDayBlock.objects.create(
+                    valet_day_id=valet_day_id,
+                    detailer=detailer,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    status=ValetDayBlock.STATUS_ACTIVE,
+                )
+        except IntegrityError:
+            return Response({"error": "This valet day already has an active block."}, status=status.HTTP_409_CONFLICT)
+        return Response({"data": {"blockId": str(block.id)}}, status=status.HTTP_201_CREATED)
+
+    def _release_block(self, request):
+        valet_day_id = str(request.data.get("valet_day_id") or "").strip()
+        if not valet_day_id:
+            return Response({"error": "valet_day_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        updated = ValetDayBlock.objects.filter(
+            valet_day_id=valet_day_id,
+            status=ValetDayBlock.STATUS_ACTIVE,
+        ).update(status=ValetDayBlock.STATUS_RELEASED)
+        return Response({"data": {"released": updated}})
+
+    def _reassign_block(self, request):
+        valet_day_id = str(request.data.get("valet_day_id") or "").strip()
+        detailer_id = str(request.data.get("detailer_id") or "").strip()
+        if not valet_day_id or not detailer_id:
+            return Response({"error": "valet_day_id and detailer_id are required."}, status=400)
+        try:
+            with transaction.atomic():
+                block = (
+                    ValetDayBlock.objects.select_for_update()
+                    .filter(valet_day_id=valet_day_id, status=ValetDayBlock.STATUS_ACTIVE)
+                    .first()
+                )
+                if block is None:
+                    return Response({"error": "This valet day has no active block."}, status=status.HTTP_404_NOT_FOUND)
+                detailer = Detailer.objects.select_for_update().filter(pk=detailer_id, is_active=True).first()
+                if detailer is None:
+                    return Response({"error": "Detailer is not available."}, status=status.HTTP_400_BAD_REQUEST)
+                if block.detailer_id != detailer.id:
+                    conflict = describe_open_conflict(
+                        detailer,
+                        block.starts_at,
+                        block.ends_at,
+                        exclude_valet_day_id=block.valet_day_id,
+                    )
+                    if conflict:
+                        return Response({"error": conflict}, status=status.HTTP_409_CONFLICT)
+                    block.detailer = detailer
+                    block.save(update_fields=["detailer"])
+                jobs = list(
+                    Job.objects.select_for_update()
+                    .filter(valet_day_id=valet_day_id)
+                    .exclude(status__in=["completed", "cancelled"])
+                )
+                for job in jobs:
+                    job.primary_detailer = detailer
+                    job.save(update_fields=["primary_detailer", "updated_at"])
+                    job.detailers.set([detailer])
+        except IntegrityError:
+            return Response({"error": "Could not move the block."}, status=status.HTTP_409_CONFLICT)
+        return Response({"data": {"detailerId": str(detailer_id), "jobsUpdated": len(jobs)}})

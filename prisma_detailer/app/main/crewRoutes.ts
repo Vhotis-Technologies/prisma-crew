@@ -1,6 +1,7 @@
 /** Authenticated crew routes after the Today / Schedule / Me shell. */
 export const CrewRoutes = {
   today: "/main/today/TodayScreen",
+  valetDay: "/main/today/ValetDayScreen",
   schedule: "/main/schedule/ScheduleScreen",
   me: "/main/me/MeScreen",
   jobDetails: "/main/appointments/AppointmentDetailsScreen",

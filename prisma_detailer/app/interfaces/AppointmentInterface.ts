@@ -31,6 +31,8 @@ export interface JobCardProps {
   duration: number;
   status: JobStatus;
   address?: string;
+  valet_day_id?: string;
+  location_note?: string;
 }
 
 export interface JobDetailsProps {

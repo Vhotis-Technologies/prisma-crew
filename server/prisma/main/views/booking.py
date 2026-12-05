@@ -26,7 +26,6 @@ import time as time_mod
 from datetime import datetime, time, timedelta
 from django.utils import timezone
 from django.db import transaction
-from main.util.media_helper import get_full_media_url
 from main.tasks import send_booking_confirmation_email, send_push_notification, create_notification, publish_job_acceptance
 from main.utils.observability import log_timed
 
@@ -93,7 +92,9 @@ class BookingView(APIView):
                 job_duration = job.slot_duration_minutes()
                 job_end_minutes = job_start.hour * 60 + job_start.minute + job_duration
                 job_end = time(job_end_minutes // 60, job_end_minutes % 60)
-                job_end_with_buffer_minutes = job_end.hour * 60 + job_end.minute + travel_buffer
+                # Valet jobs sit inside a block and have no drive gap between cars.
+                job_buffer = 0 if job.valet_day_id else travel_buffer
+                job_end_with_buffer_minutes = job_end.hour * 60 + job_end.minute + job_buffer
                 job_end_with_buffer = time(
                     job_end_with_buffer_minutes // 60,
                     job_end_with_buffer_minutes % 60,
@@ -103,7 +104,163 @@ class BookingView(APIView):
                     break
             if not has_conflict:
                 result.append(detailer)
+        from main.utils.valet_blocks import detailer_ids_blocked
+        blocked_by_valet = detailer_ids_blocked(
+            [detailer.id for detailer in result],
+            appointment_date,
+            appointment_time,
+            appointment_end_time,
+            travel_buffer=travel_buffer,
+        )
+        if blocked_by_valet:
+            result = [detailer for detailer in result if detailer.id not in blocked_by_valet]
         return result
+
+    def _create_valet_job(self, data, request_id, handler_started):
+        """
+        Create one accepted job for the detailer already locked to this valet day.
+
+        Does not search for a detailer and does not create another block.
+        """
+        from zoneinfo import ZoneInfo
+
+        from main.models import ValetDayBlock
+        from main.utils.valet_blocks import job_occupied_minutes
+
+        detailer_id = str(data.get("detailer_id") or "").strip()
+        valet_day_id = str(data.get("valet_day_id") or "").strip()
+        if not detailer_id or not valet_day_id:
+            return Response({"error": "detailer_id and valet_day_id are required."}, status=400)
+        try:
+            detailer = Detailer.objects.select_related("user").get(pk=detailer_id)
+        except (Detailer.DoesNotExist, ValueError, TypeError):
+            return Response({"success": False, "error": "That detailer is not available."}, status=400)
+        try:
+            service_type = resolve_service_type(data.get("service_type"))
+        except (ServiceType.DoesNotExist, AmbiguousServiceType) as exc:
+            body, code = service_type_error_response(exc, data.get("service_type"))
+            return Response(body, status=code)
+        try:
+            appointment_date = datetime.strptime(data["booking_date"], "%Y-%m-%d").date()
+            appointment_time = datetime.strptime(data["start_time"][:8], "%H:%M:%S").time()
+        except (KeyError, ValueError, TypeError):
+            return Response({"error": "Invalid booking_date or start_time."}, status=400)
+        duration = resolve_job_duration(data, service_type)
+        end_minutes = appointment_time.hour * 60 + appointment_time.minute + duration
+        if end_minutes >= 24 * 60:
+            return Response({"success": False, "error": "That slot does not fit the valet day."}, status=400)
+        appointment_end = time(end_minutes // 60, end_minutes % 60)
+        block = (
+            ValetDayBlock.objects.filter(
+                valet_day_id=valet_day_id,
+                detailer=detailer,
+                status=ValetDayBlock.STATUS_ACTIVE,
+            )
+            .order_by("-starts_at")
+            .first()
+        )
+        if block is None:
+            return Response({"success": False, "error": "This valet day is no longer staffed."}, status=400)
+        local_start = timezone.localtime(block.starts_at)
+        local_end = timezone.localtime(block.ends_at)
+        slot_clock = datetime.combine(appointment_date, appointment_time)
+        end_clock = datetime.combine(appointment_date, appointment_end)
+        if slot_clock < local_start.replace(tzinfo=None) or end_clock > local_end.replace(tzinfo=None):
+            return Response({"success": False, "error": "That slot is outside the valet window."}, status=400)
+        others = Job.objects.filter(
+            primary_detailer=detailer,
+            appointment_date__date=appointment_date,
+            status__in=["pending", "accepted", "in_progress"],
+        )
+        slot_start_min = appointment_time.hour * 60 + appointment_time.minute
+        for other in others:
+            other_start, other_end = job_occupied_minutes(other, travel_buffer=0 if other.valet_day_id else 30)
+            if slot_start_min < other_end and end_minutes > other_start:
+                return Response({"success": False, "error": "That slot was just taken."}, status=400)
+        when = datetime.combine(appointment_date, appointment_time, tzinfo=ZoneInfo("Europe/London"))
+        if when <= timezone.now():
+            return Response({"success": False, "error": "This appointment time has already passed."}, status=400)
+        vehicle_year = data.get("vehicle_year")
+        if isinstance(vehicle_year, str):
+            try:
+                vehicle_year = int(vehicle_year)
+            except ValueError:
+                vehicle_year = None
+        try:
+            total_amount = float(data.get("total_amount") or 0)
+        except (TypeError, ValueError):
+            total_amount = 0
+        try:
+            job = Job.objects.create(
+                booking_reference=data["booking_reference"],
+                primary_detailer=detailer,
+                service_type=service_type,
+                client_name=(data.get("client_name") or "")[:120],
+                client_phone=(data.get("client_phone") or "")[:15],
+                vehicle_registration=(data.get("vehicle_registration") or "")[:15],
+                vehicle_make=(data.get("vehicle_make") or "")[:55],
+                vehicle_model=(data.get("vehicle_model") or "")[:55],
+                vehicle_color=(data.get("vehicle_color") or "")[:55],
+                vehicle_year=vehicle_year,
+                total_amount=total_amount,
+                valet_type=((data.get("valet_type") or "Venue")[:20]),
+                owner_note=data.get("special_instructions") or "",
+                address=(data.get("address") or "")[:120],
+                city=(data.get("city") or "")[:55],
+                post_code=(data.get("postcode") or "")[:10],
+                country=(data.get("country") or "")[:55],
+                latitude=data.get("latitude"),
+                longitude=data.get("longitude"),
+                appointment_date=when,
+                appointment_time=appointment_time,
+                duration=duration,
+                status="accepted",
+                valet_day_id=valet_day_id,
+                valet_venue_name=(data.get("venue_name") or "")[:200],
+                valet_bay_instructions=data.get("bay_instructions") or "",
+                valet_window_label=(data.get("window_label") or "")[:32],
+                valet_location_note=data.get("location_note") or "",
+                loyalty_tier=data.get("loyalty_tier") or "bronze",
+                loyalty_benefits=data.get("loyalty_benefits") or [],
+            )
+            job.detailers.set([detailer])
+        except Exception as exc:
+            return Response({"error": f"Error creating job: {exc}"}, status=400)
+        assigned = [{
+            "id": str(detailer.id),
+            "name": detailer.user.get_full_name() or "",
+            "phone": detailer.user.phone or "",
+            "rating": float(detailer.rating or 0),
+            "image": None,
+        }]
+        if detailer.user.allow_email_notifications:
+            local_dt = timezone.localtime(job.appointment_date)
+            send_booking_confirmation_email.delay(
+                detailer.user.email,
+                job.booking_reference,
+                local_dt.strftime("%b. %d, %Y, %I %p").replace(" 0", " ").lower(),
+                local_dt.strftime("%I %p").replace(" 0", " ").lower(),
+                job.address,
+                job.service_type.name,
+                job.owner_note,
+                f"{job.total_amount:.2f}",
+            )
+        create_notification.delay(
+            detailer.user.id,
+            "New Appointment",
+            "assigned",
+            "success",
+            "You have been assigned an appointment.",
+        )
+        publish_job_acceptance.delay(job.booking_reference, assigned, request_id=request_id)
+        log_timed(
+            "booking.create_valet_job",
+            handler_started,
+            booking_reference=job.booking_reference,
+            request_id=request_id,
+            ok=True,
+        )
+        return Response({"success": True, "assigned_detailers": assigned}, status=status.HTTP_201_CREATED)
 
     def _create_booking(self, request):
         """
@@ -126,6 +283,8 @@ class BookingView(APIView):
 
             request_id = data.get("request_id") if isinstance(data, dict) else None
             handler_started = time_mod.monotonic()
+            if isinstance(data, dict) and data.get("direct_assign"):
+                return self._create_valet_job(data, request_id, handler_started)
 
             raw_service_name = data.get("service_type") if isinstance(data, dict) else None
             try:
@@ -476,8 +635,8 @@ class BookingView(APIView):
                 target_date = datetime.strptime(data.get('date', ''), '%Y-%m-%d').date()
             except (ValueError, TypeError):
                 return Response({"error": "Invalid date. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
-            start_time_str = data.get('start_time', '07:00')
-            end_time_str = data.get('end_time', '19:00')
+            start_time_str = data.get('start_time', '09:00')
+            end_time_str = data.get('end_time', '21:00')
             for fmt in ('%H:%M:%S', '%H:%M'):
                 try:
                     start_time = datetime.strptime(start_time_str.split('.')[0], fmt).time()
@@ -485,7 +644,7 @@ class BookingView(APIView):
                 except ValueError:
                     continue
             else:
-                start_time = time(7, 0)
+                start_time = time(9, 0)
             for fmt in ('%H:%M:%S', '%H:%M'):
                 try:
                     end_time = datetime.strptime(end_time_str.split('.')[0], fmt).time()
@@ -493,7 +652,7 @@ class BookingView(APIView):
                 except ValueError:
                     continue
             else:
-                end_time = time(19, 0)
+                end_time = time(21, 0)
             from zoneinfo import ZoneInfo
             travel_interval = 30  # drive before/after appointments (same-location bulk: no travel between jobs)
 
@@ -576,6 +735,12 @@ class BookingView(APIView):
                     u_end = minutes_since_midnight(u.end_time)
                     overlap_start = max(u_start, range_start_min)
                     overlap_end = min(u_end, range_end_min)
+                    if overlap_end > overlap_start:
+                        blocked.append((overlap_start, overlap_end))
+                from main.utils.valet_blocks import blocks_by_detailer
+                for b_start, b_end in blocks_by_detailer([detailer_id], target_date).get(detailer_id, []):
+                    overlap_start = max(b_start, range_start_min)
+                    overlap_end = min(b_end, range_end_min)
                     if overlap_end > overlap_start:
                         blocked.append((overlap_start, overlap_end))
                 for job in jobs_for_detailer:
@@ -922,8 +1087,8 @@ class BookingView(APIView):
                 target_date = datetime.strptime(data.get('date', ''), '%Y-%m-%d').date()
             except (ValueError, TypeError):
                 return Response({"error": "Invalid date. Use YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
-            start_time_str = data.get('start_time', '07:00')
-            end_time_str = data.get('end_time', '19:00')
+            start_time_str = data.get('start_time', '09:00')
+            end_time_str = data.get('end_time', '21:00')
             for fmt in ('%H:%M:%S', '%H:%M'):
                 try:
                     start_time = datetime.strptime(start_time_str.split('.')[0], fmt).time()
@@ -931,7 +1096,7 @@ class BookingView(APIView):
                 except ValueError:
                     continue
             else:
-                start_time = time(7, 0)
+                start_time = time(9, 0)
             for fmt in ('%H:%M:%S', '%H:%M'):
                 try:
                     end_time = datetime.strptime(end_time_str.split('.')[0], fmt).time()
@@ -939,7 +1104,7 @@ class BookingView(APIView):
                 except ValueError:
                     continue
             else:
-                end_time = time(19, 0)
+                end_time = time(21, 0)
             try:
                 suggested_team_size = max(1, int(data.get('suggested_team_size', 1)))
             except (TypeError, ValueError):
@@ -1002,6 +1167,12 @@ class BookingView(APIView):
                     u_end = _minutes_since_midnight(u.end_time)
                     overlap_start = max(u_start, range_start_min)
                     overlap_end = min(u_end, range_end_min)
+                    if overlap_end > overlap_start:
+                        blocked.append((overlap_start, overlap_end))
+                from main.utils.valet_blocks import blocks_by_detailer
+                for b_start, b_end in blocks_by_detailer([detailer_id], target_date).get(detailer_id, []):
+                    overlap_start = max(b_start, range_start_min)
+                    overlap_end = min(b_end, range_end_min)
                     if overlap_end > overlap_start:
                         blocked.append((overlap_start, overlap_end))
                 for job in jobs_for_detailer:

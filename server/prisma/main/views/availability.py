@@ -8,7 +8,7 @@ Detailer availability and client-facing slot APIs.
 
 **Authenticated GET/POST:** load/save unavailability, busy hours for a date.
 
-**Slot generation:** business hours 07:00–19:00, 30 min travel between slots; first bookable 08:30.
+**Slot generation:** business hours 09:00–21:00, 30 min travel between slots; first bookable 09:00.
 Same-day requests never offer slots earlier than "now + travel interval"; past dates return no slots.
 """
 from rest_framework.views import APIView
@@ -57,14 +57,14 @@ def _merge_times_to_ranges(time_strings):
 
 def _range_to_hour_slots(start_min, end_min):
     """
-    Return set of 'HH:00' for business hours 7-19 that overlap [start_min, end_min).
-    UI only has whole-hour slots (07:00, 08:00, ...), so a job at 07:30 must block 07:00.
+    Return set of 'HH:00' for business hours 8-20 that overlap [start_min, end_min).
+    UI only has whole-hour slots (09:00, 10:00, ...), so a job at 09:30 must block 09:00.
     If end_min <= start_min (e.g. duration 0), still block the hour containing start_min.
     """
     out = set()
     if end_min <= start_min:
         end_min = start_min + 1
-    for h in range(7, 20):
+    for h in range(8, 21):
         slot_start = h * 60
         slot_end = (h + 1) * 60
         if start_min < slot_end and end_min > slot_start:
@@ -191,10 +191,10 @@ class AvailabilityView(APIView):
                     "slots": []
                 }, status=status.HTTP_200_OK)
 
-            # Slot generation: business hours 7–19; first slot 8:30 (30 min drive to first appointment)
-            business_start = time(7, 0)
-            first_slot_start = time(8, 30)  # 30 min drive considered for first booking
-            business_end = time(19, 0)
+            # Slot generation: business hours 9–21; first slot 9:00
+            business_start = time(9, 0)
+            first_slot_start = time(9, 0)
+            business_end = time(21, 0)
             travel_interval = 30
 
             # Same-day requests: don't offer slots that have already passed (or that a detailer
@@ -250,6 +250,7 @@ class AvailabilityView(APIView):
                 travel_interval,
                 detailers=list(detailers),
                 detailer_unavailability=detailer_unavailability,
+                on_date=target_date,
             )
 
             if not available_slots:
@@ -321,8 +322,8 @@ class AvailabilityView(APIView):
                     "error": "Invalid date format. Use YYYY-MM-DD"
                 }, status=status.HTTP_400_BAD_REQUEST)
 
-            # Bulk booking branch: reject same-day bulk if not enough minutes left until 19:00
-            business_end = time(19, 0)
+            # Bulk booking branch: reject same-day bulk if not enough minutes left until 21:00
+            business_end = time(21, 0)
             today = timezone.now().date()
             if target_date == today:
                 now_param = data.get('now')
@@ -338,7 +339,7 @@ class AvailabilityView(APIView):
                 else:
                     now_dt = timezone.now()
                     now_minutes = now_dt.hour * 60 + now_dt.minute
-                business_end_min = 19 * 60
+                business_end_min = 21 * 60
                 minutes_left = business_end_min - now_minutes
                 # Same-location bulk: one 30 min drive + workload
                 required_minutes = 30 + workload_minutes
@@ -354,8 +355,8 @@ class AvailabilityView(APIView):
             slot_length = service_duration
 
             # Window boundaries (minutes from midnight for comparison)
-            business_start = time(7, 0)
-            business_end = time(19, 0)
+            business_start = time(9, 0)
+            business_end = time(21, 0)
             morning_end = time(12, 0)
             afternoon_end = time(18, 0)
 
@@ -412,6 +413,12 @@ class AvailabilityView(APIView):
                     u_end = minutes_since_midnight(u.end_time)
                     overlap_start = max(u_start, start_min)
                     overlap_end = min(u_end, end_min)
+                    if overlap_end > overlap_start:
+                        blocked.append((overlap_start, overlap_end))
+                from main.utils.valet_blocks import blocks_by_detailer
+                for b_start, b_end in blocks_by_detailer([detailer_id], target_date).get(detailer_id, []):
+                    overlap_start = max(b_start, start_min)
+                    overlap_end = min(b_end, end_min)
                     if overlap_end > overlap_start:
                         blocked.append((overlap_start, overlap_end))
                 jobs_for_detailer = existing_jobs.filter(primary_detailer_id=detailer_id)
@@ -636,6 +643,7 @@ class AvailabilityView(APIView):
         travel_interval,
         detailers=None,
         detailer_unavailability=None,
+        on_date=None,
     ):
         """
         Keep a slot if at least one detailer is free (no unavailability, no job) at that time.
@@ -648,6 +656,9 @@ class AvailabilityView(APIView):
             if did not in unavail_by_detailer:
                 unavail_by_detailer[did] = []
             unavail_by_detailer[did].append((u.start_time, u.end_time))
+
+        from main.utils.valet_blocks import blocks_by_detailer, proposed_slot_hits_block
+        valet_blocks = blocks_by_detailer([detailer.pk for detailer in detailers], on_date) if on_date else {}
 
         available_slots = []
         for slot in all_slots:
@@ -670,6 +681,11 @@ class AvailabilityView(APIView):
                     if slot_start < job_end and slot_end > job_start:
                         in_job = True
                         break
+                if not in_job:
+                    for block_start, block_end in valet_blocks.get(did, []):
+                        if proposed_slot_hits_block(block_start, block_end, slot_start, slot_end, travel_interval):
+                            in_job = True
+                            break
                 if not in_job:
                     available_slots.append({
                         "start_time": slot["start_time"],

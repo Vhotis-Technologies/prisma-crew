@@ -298,6 +298,11 @@ class Job(models.Model):
     service_type = models.ForeignKey(ServiceType, on_delete=models.CASCADE)
 
     booking_reference = models.CharField(max_length=120, unique=True)
+    valet_day_id = models.UUIDField(null=True, blank=True, db_index=True)
+    valet_venue_name = models.CharField(max_length=200, blank=True)
+    valet_bay_instructions = models.TextField(blank=True)
+    valet_window_label = models.CharField(max_length=32, blank=True)
+    valet_location_note = models.TextField(blank=True)
     client_name = models.CharField(max_length=120)
     client_phone = models.CharField(max_length=15)
 
@@ -805,6 +810,45 @@ class Availability(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class ValetDayBlock(models.Model):
+    """
+    Detailer is busy for a whole valet-day window.
+
+    The client service owns the valet day. This row stores only its UUID.
+    The window already includes the opening drive, so nothing is added after the end.
+    """
+
+    STATUS_ACTIVE = "active"
+    STATUS_RELEASED = "released"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_RELEASED, "Released"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    valet_day_id = models.UUIDField(db_index=True)
+    detailer = models.ForeignKey(Detailer, on_delete=models.CASCADE, related_name="valet_day_blocks")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["valet_day_id"],
+                condition=models.Q(status="active"),
+                name="one_active_valet_day_block",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["detailer", "status", "starts_at"]),
+        ]
+
+    def __str__(self):
+        return f"Valet block {self.valet_day_id} ({self.status})"
+
+
 class PayoutHistory(models.Model):
     """
     Batch payout to a detailer's bank account (request or scheduled).
@@ -918,6 +962,7 @@ class Notification(models.Model):
         ('cleaning_completed', 'Cleaning Completed'),
         ('appointment_started', 'Appointment Started'),
         ('review_received', 'Review Received'),
+        ('tip_received', 'Tip Received'),
         ('pending', 'Pending'),
         ('car_ready', 'Car Ready'),
         ('payment_received', 'Payment Received'),

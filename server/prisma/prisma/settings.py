@@ -182,7 +182,7 @@ if not _database_url:
 DATABASES = {
     'default': dj_database_url.config(
         default=_database_url,
-        conn_max_age=int(os.getenv('DATABASE_CONN_MAX_AGE', '600')),
+        conn_max_age=int(os.getenv('DATABASE_CONN_MAX_AGE', '0')),
     ),
 }
 
@@ -417,6 +417,7 @@ CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_DEFAULT_QUEUE = 'detailer_queue'
 CELERY_TASK_DEFAULT_QUEUE = 'detailer_queue'
+CELERY_WORKER_CONCURRENCY = os.getenv('CELERY_WORKER_CONCURRENCY', '1')
 
 # Auth model for the detailer database
 AUTH_USER_MODEL = 'main.User'
@@ -457,6 +458,8 @@ SUPPORT_API_URL = (os.getenv('SUPPORT_API_URL') or '').strip()
 # Shared secret from the client server (header X-Client-Internal-Key).
 CLIENT_SERVER_SECRET = (os.getenv('CLIENT_SERVER_SECRET') or '').strip()
 FIELD_ENCRYPTION_KEY = (os.getenv('FIELD_ENCRYPTION_KEY') or '').strip()
+# Google Places proxy for address autocomplete/details (detailer app).
+GOOGLE_PLACES_API_KEY = os.getenv('GOOGLE_PLACES_API_KEY', '')
 
 LOGGING = {
     'version': 1,

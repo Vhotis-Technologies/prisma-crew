@@ -62,6 +62,9 @@ export default function TodayScreen() {
     return jobs.filter((job) => String(job.id) !== String(hero.id));
   }, [jobs, hero]);
 
+  const valetJobs = remaining.filter((job) => job.valet_day_id);
+  const otherJobs = remaining.filter((job) => !job.valet_day_id);
+  const heroIsValet = Boolean(jobs.find((job) => String(job.id) === String(hero?.id))?.valet_day_id);
   const name = user?.first_name || "there";
   const jobCount = todayOverview.totalAppointments || jobs.length;
   const refreshing = isLoadingTodayOverview || isLoadingAllAppointments;
@@ -116,6 +119,13 @@ export default function TodayScreen() {
               Today · {jobCount} job{jobCount === 1 ? "" : "s"}
             </CrewText>
             <CrewText variant="title">Hi {name}</CrewText>
+            {jobs.some((job) => job.valet_day_id) ? (
+              <Pressable onPress={() => router.push({ pathname: CrewRoutes.valetDay, params: { date: dayjs().format("YYYY-MM-DD") } })}>
+                <CrewText variant="caption" color={colors.primary}>
+                  Open venue day
+                </CrewText>
+              </Pressable>
+            ) : null}
           </View>
           <Pressable
             onPress={() => router.push(CrewRoutes.notifications)}
@@ -163,6 +173,9 @@ export default function TodayScreen() {
                 {heroAddress}
               </CrewText>
             ) : null}
+            {heroIsValet ? (
+              <CrewText variant="caption">Leave the car parked. No keys needed.</CrewText>
+            ) : null}
 
             <View style={{ gap: spacing.xs, marginTop: spacing.sm }}>
               <PrimaryButton
@@ -209,12 +222,39 @@ export default function TodayScreen() {
           </View>
         )}
 
-        {remaining.length > 0 ? (
+        {valetJobs.length > 0 ? (
+          <View style={{ gap: spacing.xs }}>
+            <CrewText variant="label" muted>
+              Venue valet · leave the car, no keys
+            </CrewText>
+            {valetJobs.map((job) => (
+              <View key={String(job.id)} style={{ gap: spacing.xs }}>
+                <JobRow
+                  time={job.appointment_time}
+                  serviceName={job.service_type}
+                  clientName={job.client_name}
+                  status={job.status}
+                  durationMin={job.duration}
+                  location={job.address}
+                  isCurrent={job.status === "in_progress"}
+                  onPress={() => handleJobPress(String(job.id))}
+                />
+                {job.location_note ? (
+                  <CrewText variant="caption" muted>
+                    {job.location_note}
+                  </CrewText>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {otherJobs.length > 0 ? (
           <View style={{ gap: spacing.xs }}>
             <CrewText variant="label" muted>
               Rest of the day
             </CrewText>
-            {remaining.map((job) => (
+            {otherJobs.map((job) => (
               <JobRow
                 key={String(job.id)}
                 time={job.appointment_time}

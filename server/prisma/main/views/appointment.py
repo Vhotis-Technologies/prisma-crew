@@ -18,7 +18,7 @@ from django.db.models import Q
 from main.models import Job, JobImage, JobFleetMaintenance, Detailer
 from main.serializer import JobImageSerializer, JobFleetMaintenanceSerializer, JobSerializer
 from datetime import datetime
-from main.util.media_helper import get_full_media_url
+from main.util.media_helper import stable_media_url_for_file
 from main.tasks import publish_job_started, publish_job_completed
 # from channels.layers import get_channel_layer
 # from asgiref.sync import async_to_sync
@@ -37,6 +37,7 @@ class AppointmentView(APIView):
 
     action_handler = {
         "get_all_appointments": '_get_all_appointments',
+        "get_valet_day": '_get_valet_day',
         "get_appointment_details": '_get_appointment_details',
         "get_job_history": '_get_job_history',
         "complete_appointment": '_complete_appointment',
@@ -105,6 +106,8 @@ class AppointmentView(APIView):
                         'duration': appointment.slot_duration_minutes(),
                         'status': appointment.status,
                         'address': appointment.address if appointment.address else '',
+                        'valet_day_id': str(appointment.valet_day_id) if appointment.valet_day_id else '',
+                        'location_note': appointment.owner_note or '',
                     }
                     appointment_list.append(appointment_data)
             else:
@@ -113,6 +116,64 @@ class AppointmentView(APIView):
             return Response(appointment_list, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def _get_valet_day(self, request):
+        """One detailer's venue jobs for a date, in slot order. Photos stay on the job screen."""
+        from django.utils import timezone
+
+        raw = (request.query_params.get("date") or "").strip()
+        try:
+            on_date = datetime.strptime(raw, "%Y-%m-%d").date() if raw else timezone.localdate()
+        except ValueError:
+            return Response({"error": "date must be YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+        jobs = (
+            Job.objects.filter(appointment_date__date=on_date, valet_day_id__isnull=False)
+            .filter(Q(primary_detailer__user=request.user) | Q(detailers__user=request.user))
+            .exclude(status="cancelled")
+            .select_related("service_type")
+            .distinct()
+            .order_by("appointment_time")
+        )
+        grouped = {}
+        for job in jobs:
+            key = str(job.valet_day_id)
+            end_min = job.appointment_time.hour * 60 + job.appointment_time.minute + (job.duration or 0)
+            grouped.setdefault(key, []).append(
+                {
+                    "id": str(job.id),
+                    "start": job.appointment_time.strftime("%H:%M"),
+                    "end": f"{(end_min // 60) % 24:02d}:{end_min % 60:02d}",
+                    "registration": job.vehicle_registration,
+                    "make": job.vehicle_make,
+                    "model": job.vehicle_model,
+                    "color": job.vehicle_color,
+                    "service": job.service_type.name if job.service_type else "",
+                    "locationNote": job.valet_location_note or "",
+                    "status": job.status,
+                    "venueName": job.valet_venue_name or job.city or "",
+                    "bayInstructions": job.valet_bay_instructions or "",
+                    "windowLabel": job.valet_window_label or "",
+                    "address": job.address or "",
+                }
+            )
+        days = []
+        for day_id, rows in grouped.items():
+            first = rows[0]
+            days.append(
+                {
+                    "valetDayId": day_id,
+                    "venueName": first["venueName"],
+                    "bayInstructions": first["bayInstructions"],
+                    "windowLabel": first["windowLabel"],
+                    "address": first["address"],
+                    "carCount": len(rows),
+                    "jobs": [
+                        {key: row[key] for key in ("id", "start", "end", "registration", "make", "model", "color", "service", "locationNote", "status")}
+                        for row in rows
+                    ],
+                }
+            )
+        return Response({"date": on_date.isoformat(), "days": days})
 
     def _serialize_job_card(self, appointment):
         """Compact job row for schedule and history lists. No prices."""
@@ -127,6 +188,8 @@ class AppointmentView(APIView):
             "duration": appointment.slot_duration_minutes(),
             "status": appointment.status,
             "address": appointment.address if appointment.address else "",
+            "valet_day_id": str(appointment.valet_day_id) if appointment.valet_day_id else "",
+            "location_note": appointment.owner_note or "",
         }
 
     def _get_job_history(self, request):
@@ -237,7 +300,7 @@ class AppointmentView(APIView):
                     'before_images_interior': [
                         {
                             'id': img.id,
-                            'image_url': get_full_media_url(img.image.url),
+                            'image_url': stable_media_url_for_file(img.image),
                             'uploaded_at': img.uploaded_at.isoformat(),
                             'segment': img.segment
                         } for img in appointment.images.filter(image_type='before', segment='interior')
@@ -245,7 +308,7 @@ class AppointmentView(APIView):
                     'before_images_exterior': [
                         {
                             'id': img.id,
-                            'image_url': get_full_media_url(img.image.url),
+                            'image_url': stable_media_url_for_file(img.image),
                             'uploaded_at': img.uploaded_at.isoformat(),
                             'segment': img.segment
                         } for img in appointment.images.filter(image_type='before', segment='exterior')
@@ -253,7 +316,7 @@ class AppointmentView(APIView):
                     'after_images_interior': [
                         {
                             'id': img.id,
-                            'image_url': get_full_media_url(img.image.url),
+                            'image_url': stable_media_url_for_file(img.image),
                             'uploaded_at': img.uploaded_at.isoformat(),
                             'segment': img.segment
                         } for img in appointment.images.filter(image_type='after', segment='interior')
@@ -261,7 +324,7 @@ class AppointmentView(APIView):
                     'after_images_exterior': [
                         {
                             'id': img.id,
-                            'image_url': get_full_media_url(img.image.url),
+                            'image_url': stable_media_url_for_file(img.image),
                             'uploaded_at': img.uploaded_at.isoformat(),
                             'segment': img.segment
                         } for img in appointment.images.filter(image_type='after', segment='exterior')
@@ -508,7 +571,7 @@ class AppointmentView(APIView):
                 uploaded_images.append(
                     {
                         "id": job_image.id,
-                        "image_url": get_full_media_url(job_image.image.url),
+                        "image_url": stable_media_url_for_file(job_image.image),
                         "uploaded_at": job_image.uploaded_at.isoformat(),
                         "segment": job_image.segment,
                     }
@@ -603,7 +666,7 @@ class AppointmentView(APIView):
                 uploaded_images.append(
                     {
                         "id": job_image.id,
-                        "image_url": get_full_media_url(job_image.image.url),
+                        "image_url": stable_media_url_for_file(job_image.image),
                         "uploaded_at": job_image.uploaded_at.isoformat(),
                         "segment": job_image.segment,
                     }

@@ -30,7 +30,7 @@ from main.tasks import (
     send_booking_confirmation_email,
     send_push_notification,
 )
-from main.util.media_helper import get_full_media_url
+from main.util.media_helper import stable_media_url_for_file
 from main.utils.detailer_matcher import find_detailers_for_location
 from main.views.support.support_permission_access import SupportPermissionAccess
 
@@ -45,7 +45,7 @@ def _detailer_image_url(detailer: Detailer):
     user = detailer.user
     if user and user.image:
         try:
-            return get_full_media_url(user.image.url)
+            return stable_media_url_for_file(user.image)
         except Exception:
             return None
     return None
@@ -100,7 +100,10 @@ def _detailer_has_conflict(detailer: Detailer, appointment_date, start_min: int,
         u_end = _minutes(u.end_time)
         if start_min < u_end and end_min > u_start:
             return True
-    return False
+    from main.utils.valet_blocks import detailer_ids_blocked
+    slot_start = time((start_min // 60) % 24, start_min % 60)
+    slot_end = time((max(end_min, 0) // 60) % 24, max(end_min, 0) % 60)
+    return bool(detailer_ids_blocked([detailer.id], appointment_date, slot_start, slot_end, travel_buffer=0))
 
 
 def _bulk_jobs_for_reference(booking_reference: str) -> List[Job]:
@@ -173,7 +176,7 @@ def _candidates_for_single_job(job: Job) -> List[dict]:
     excluded = {d.id for d in job.detailers.all()}
     if job.primary_detailer_id:
         excluded.add(job.primary_detailer_id)
-    available, _ = find_detailers_for_location(
+    available, _, _ = find_detailers_for_location(
         country=job.country or '',
         city=job.city or '',
         latitude=job.latitude,
@@ -219,7 +222,7 @@ def _candidates_for_bulk(jobs: List[Job]) -> List[dict]:
             excluded.add(j.primary_detailer_id)
         for d in j.detailers.all():
             excluded.add(d.id)
-    available, _ = find_detailers_for_location(
+    available, _, _ = find_detailers_for_location(
         country=head.country or '',
         city=head.city or '',
         latitude=head.latitude,
