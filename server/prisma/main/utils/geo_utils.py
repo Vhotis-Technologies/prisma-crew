@@ -7,6 +7,8 @@ between coordinates. No GeoDjango or external dependencies required.
 import math
 from typing import Optional, Tuple
 
+from main.utils.business_constants import TRAVEL_SURCHARGE_EUR
+
 # Earth's radius in kilometers
 EARTH_RADIUS_KM = 6371.0
 
@@ -17,7 +19,6 @@ SPIRE_LNG = -6.2603
 # Service area zones (distance from Spire)
 FREE_ZONE_RADIUS_KM = 25.0
 MAX_SERVICE_RADIUS_KM = 35.0
-TRAVEL_SURCHARGE_EUR = 15.0
 
 
 def haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -112,7 +113,7 @@ def classify_service_area(lat: float, lng: float) -> Tuple[str, float, Optional[
 
     Service area rules:
     - ≤ 25 km from Spire: in_zone (no surcharge)
-    - > 25 km and ≤ 35 km from Spire: surcharge (€10 travel fee for B2C)
+    - > 25 km and ≤ 35 km from Spire: surcharge (TRAVEL_SURCHARGE_EUR for B2C)
     - > 35 km from Spire: out_of_area (no service)
 
     Args:
@@ -123,13 +124,13 @@ def classify_service_area(lat: float, lng: float) -> Tuple[str, float, Optional[
         Tuple of (zone, distance_km, surcharge_eur):
         - zone: "in_zone" | "surcharge" | "out_of_area"
         - distance_km: Actual distance from Spire in kilometers
-        - surcharge_eur: Travel surcharge amount (None for out_of_area)
+        - surcharge_eur: Travel surcharge amount as float (None for out_of_area)
     """
     distance = distance_from_spire_km(lat, lng)
-    
+
     if distance <= FREE_ZONE_RADIUS_KM:
         return "in_zone", distance, 0.0
     elif distance <= MAX_SERVICE_RADIUS_KM:
-        return "surcharge", distance, TRAVEL_SURCHARGE_EUR
+        return "surcharge", distance, float(TRAVEL_SURCHARGE_EUR)
     else:
         return "out_of_area", distance, None

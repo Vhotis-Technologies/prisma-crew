@@ -103,13 +103,17 @@ def get_detailer_for_reschedule(
     lat = getattr(job, "latitude", None)
     lng = getattr(job, "longitude", None)
 
-    detailers_qs, _ = find_detailers_for_location(
+    detailers_qs, _, service_area_info = find_detailers_for_location(
         country=country,
         city=city,
         latitude=lat,
         longitude=lng,
         is_available=True,
     )
+    if service_area_info and service_area_info.get("error") == "out_of_range":
+        return None, None, None, service_area_info.get(
+            "message", "Location is outside the service area"
+        )
     if not detailers_qs.exists():
         return None, None, None, "No detailers found for location"
 
