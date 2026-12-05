@@ -8,7 +8,7 @@
 
 ## Executive summary
 
-All three backends ran together and talked over local URLs with shared internal keys. A full booking → stub payment webhook → crew job assignment path succeeded when Redis GEO was seeded and `detailer_booking_data` was complete. Several **Critical/High** issues block or weaken the happy path and payment integrity: Stripe `amount` is not bound to the quoted total for standard bookings (negative/undercharge accepted), server-built detailer payloads crash on `Decimal` lat/lng (HTTP 500), valet-block malformed UUIDs 500 with DEBUG HTML, and support crew-chat bridge auth errors 500 instead of 401/403.
+All three backends ran together and talked over local URLs with shared internal keys. A full booking → stub payment webhook → crew job assignment path succeeded when Redis GEO was seeded and `detailer_booking_data` was complete. Several **Critical/High** issues block or weaken the happy path and payment integrity: Stripe `amount` is not bound to the quoted total for standard bookings (negative/undercharge accepted), **cross-customer IDOR on payment/refund/confirm status**, server-built detailer payloads crash on `Decimal` lat/lng (HTTP 500), valet-block malformed UUIDs 500 with DEBUG HTML, and support crew-chat bridge auth errors 500 instead of 401/403.
 
 Unit suites: **crew 26 OK**, **client 34 OK**, **support 17 OK**.
 
