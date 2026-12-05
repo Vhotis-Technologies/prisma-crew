@@ -1,5 +1,8 @@
 # Detailer — standalone staging. Start parent compose first (shared client_staging_redis).
 # docker compose -f docker-compose-staging.yml up -d --build
+#
+# Redis for staging lives on the shared client_staging_redis service — do not publish
+# its port publicly. Set REDIS_PASSWORD in .env.staging (must match Redis requirepass).
 
 name: prisma_detailer_staging
 
@@ -13,13 +16,20 @@ services:
       - detailer_staging_pgdata:/var/lib/postgresql/data
     networks:
       - prisma_shared_net
+    # Bind to loopback only — never expose Postgres to the internet.
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   detailer_staging_server:
     container_name: detailer_staging_server
@@ -35,12 +45,32 @@ services:
     environment:
       - DJANGO_SETTINGS_MODULE=prisma.settings
       - PRISMA_ENV=staging
+      - REDIS_HOST=client_staging_redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     command: daphne -b 0.0.0.0 -p 8000 prisma.asgi:application
     depends_on:
       detailer_postgres:
         condition: service_healthy
     networks:
       - prisma_shared_net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   detailer_staging_celery_worker:
     build:
@@ -55,6 +85,8 @@ services:
     environment:
       - DJANGO_SETTINGS_MODULE=prisma.settings
       - PRISMA_ENV=staging
+      - REDIS_HOST=client_staging_redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
       - CELERY_WORKER_CONCURRENCY=3
     depends_on:
       detailer_staging_server:
@@ -63,6 +95,12 @@ services:
         condition: service_healthy
     networks:
       - prisma_shared_net
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   detailer_staging_celery_beat:
     build:
@@ -77,6 +115,8 @@ services:
     environment:
       - DJANGO_SETTINGS_MODULE=prisma.settings
       - PRISMA_ENV=staging
+      - REDIS_HOST=client_staging_redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       detailer_staging_server:
         condition: service_started
@@ -84,6 +124,12 @@ services:
         condition: service_healthy
     networks:
       - prisma_shared_net
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   detailer_staging_appointment_subscriber:
     build:
@@ -100,15 +146,20 @@ services:
       - PRISMA_ENV=staging
       - REDIS_HOST=client_staging_redis
       - REDIS_PORT=6379
-      - REDIS_URL=redis://client_staging_redis:6379/2
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       detailer_staging_server:
         condition: service_started
       detailer_postgres:
         condition: service_healthy
-    restart: always
+    restart: unless-stopped
     networks:
       - prisma_shared_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
 volumes:
   detailer_staging_pgdata:

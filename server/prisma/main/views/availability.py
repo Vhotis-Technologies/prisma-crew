@@ -72,6 +72,63 @@ def _range_to_hour_slots(start_min, end_min):
     return out
 
 
+def _local_wall(value):
+    """Return an aware datetime in the current timezone. Naive values are treated as local."""
+    if value is None:
+        return None
+    tz = timezone.get_current_timezone()
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, tz)
+    return timezone.localtime(value, tz)
+
+
+def _valet_windows(detailer, start_date, end_date):
+    """Active valet-day windows for this detailer, as local date plus start and end.
+
+    A lookup failure returns no windows so the crew calendar can still open the day.
+    """
+    try:
+        from main.models import ValetDayBlock
+
+        tz = timezone.get_current_timezone()
+        window_start = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+        window_end = window_start + timedelta(days=(end_date - start_date).days + 1)
+        rows = ValetDayBlock.objects.filter(
+            detailer=detailer,
+            status=ValetDayBlock.STATUS_ACTIVE,
+            starts_at__lt=window_end,
+            ends_at__gt=window_start,
+        ).order_by("starts_at")
+        windows = []
+        hours_by_date = {}
+        for row in rows:
+            local_start = _local_wall(row.starts_at)
+            local_end = _local_wall(row.ends_at)
+            if local_start is None or local_end is None:
+                continue
+            day = max(local_start.date(), start_date)
+            last = min(local_end.date(), end_date)
+            while day <= last:
+                start_min = 0 if day > local_start.date() else local_start.hour * 60 + local_start.minute
+                end_min = 24 * 60 if day < local_end.date() else local_end.hour * 60 + local_end.minute
+                key = day.isoformat()
+                hours_by_date.setdefault(key, set()).update(_range_to_hour_slots(start_min, end_min))
+                if day == local_start.date():
+                    windows.append(
+                        {
+                            "date": key,
+                            "start": local_start.strftime("%H:%M"),
+                            "end": local_end.strftime("%H:%M"),
+                        }
+                    )
+                day += timedelta(days=1)
+        return windows, hours_by_date
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Could not load valet windows")
+        return [], {}
+
+
 class AvailabilityView(APIView):
     """
     Availability router: public slot/capacity for client booking; authenticated calendar for detailers.
@@ -730,20 +787,30 @@ class AvailabilityView(APIView):
                     hour_str = f"{m // 60:02d}:{m % 60:02d}"
                     date_to_unavailable_hours[d].add(hour_str)
 
-            jobs = Job.objects.filter(
-                Q(primary_detailer=detailer) | Q(detailers=detailer),
-                appointment_date__date__gte=today,
-                appointment_date__date__lte=end_date,
-                status__in=["pending", "accepted", "in_progress"],
-            ).distinct().select_related("service_type")
             date_to_job_hours = {}
-            for job in jobs:
-                d = job.appointment_date.date().isoformat()
-                if d not in date_to_job_hours:
-                    date_to_job_hours[d] = set()
-                start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
-                end_min = start_min + job.slot_duration_minutes()
-                date_to_job_hours[d] |= _range_to_hour_slots(start_min, end_min)
+            try:
+                jobs = Job.objects.filter(
+                    Q(primary_detailer=detailer) | Q(detailers=detailer),
+                    appointment_date__date__gte=today,
+                    appointment_date__date__lte=end_date,
+                    status__in=["pending", "accepted", "in_progress"],
+                ).distinct().select_related("service_type")
+                for job in jobs:
+                    if job.appointment_date is None or job.appointment_time is None:
+                        continue
+                    local_when = _local_wall(job.appointment_date)
+                    if local_when is None:
+                        continue
+                    d = local_when.date().isoformat()
+                    start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
+                    end_min = start_min + job.slot_duration_minutes()
+                    date_to_job_hours.setdefault(d, set()).update(_range_to_hour_slots(start_min, end_min))
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not load job hours for availability")
+            valet_windows, valet_hours = _valet_windows(detailer, today, end_date)
+            for day_key, hours in valet_hours.items():
+                date_to_job_hours.setdefault(day_key, set()).update(hours)
 
             all_dates = sorted(
                 set(date_to_unavailable_hours.keys()) | set(date_to_job_hours.keys())
@@ -773,6 +840,7 @@ class AvailabilityView(APIView):
             now = timezone.now()
             return Response({
                 "selectedDates": selected_dates,
+                "valetWindows": valet_windows,
                 "currentMonth": now.strftime("%Y-%m"),
                 "currentYear": now.year,
             }, status=status.HTTP_200_OK)
@@ -816,16 +884,25 @@ class AvailabilityView(APIView):
                     {"date": date_str, "busySlots": []},
                     status=status.HTTP_200_OK,
                 )
-            jobs = Job.objects.filter(
-                Q(primary_detailer=detailer) | Q(detailers=detailer),
-                appointment_date__date=target_date,
-                status__in=["pending", "accepted", "in_progress"],
-            ).distinct().select_related("service_type")
             busy = set()
-            for job in jobs:
-                start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
-                end_min = start_min + job.slot_duration_minutes()
-                busy |= _range_to_hour_slots(start_min, end_min)
+            try:
+                jobs = Job.objects.filter(
+                    Q(primary_detailer=detailer) | Q(detailers=detailer),
+                    appointment_date__date=target_date,
+                    status__in=["pending", "accepted", "in_progress"],
+                ).distinct().select_related("service_type")
+                for job in jobs:
+                    clock = job.appointment_time
+                    if clock is None:
+                        continue
+                    start_min = clock.hour * 60 + clock.minute
+                    end_min = start_min + job.slot_duration_minutes()
+                    busy |= _range_to_hour_slots(start_min, end_min)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not load job hours for %s", date_str)
+            _windows, valet_hours = _valet_windows(detailer, target_date, target_date)
+            busy |= valet_hours.get(date_str, set())
             # Jobs only. Saved unavailability stays editable so crew can lift a lockout.
             busy_slots = sorted(busy)
             return Response(
@@ -911,6 +988,8 @@ class AvailabilityView(APIView):
                     start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
                     end_min = start_min + job.slot_duration_minutes()
                     out |= _range_to_hour_slots(start_min, end_min)
+                _windows, valet_hours = _valet_windows(detailer_obj, date_obj, date_obj)
+                out |= valet_hours.get(date_obj.isoformat(), set())
                 return out
 
             for d, time_strings in dates_to_update:

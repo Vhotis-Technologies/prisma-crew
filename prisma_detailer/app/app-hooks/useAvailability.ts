@@ -30,6 +30,7 @@ export interface AvailabilityState {
 /** Shape returned by GET get_availability (currentMonth as string YYYY-MM) */
 export interface AvailabilityStateFromServer {
   selectedDates: AvailabilityDate[];
+  valetWindows?: Array<{ date: string; start: string; end: string }>;
   currentMonth?: string;
   currentYear?: number;
 }
@@ -298,7 +299,7 @@ export const useAvailability = (initialState?: AvailabilityStateFromServer | nul
   const getAllSelectedAvailabilities = useCallback(() => {
     return state.selectedDates.map((date) => ({
       date: date.date,
-      timeSlots: date.timeSlots
+      timeSlots: (date.timeSlots ?? [])
         .filter((slot) => slot.isSelected && !slot.isBlockedByJob)
         .map((slot) => slot.time),
     }));
@@ -336,11 +337,11 @@ export const useAvailability = (initialState?: AvailabilityStateFromServer | nul
    * Open a date for editing. Merges assigned-job hours as read-only; keeps other days.
    */
   const openDateWithBusySlots = useCallback((date: string, busySlots: string[]) => {
-    const busySet = new Set(busySlots);
+    const busySet = new Set(Array.isArray(busySlots) ? busySlots : []);
     setState((prev) => {
       const existing = prev.selectedDates.find((d) => d.date === date);
       const timeSlots: TimeSlot[] = generateTimeSlots().map((slot) => {
-        const previous = existing?.timeSlots.find((s) => s.time === slot.time);
+        const previous = existing?.timeSlots?.find((s) => s.time === slot.time);
         const blocked = busySet.has(slot.time);
         return {
           ...slot,

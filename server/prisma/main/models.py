@@ -842,7 +842,7 @@ class ValetDayBlock(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=["detailer", "status", "starts_at"]),
+            models.Index(fields=["detailer", "status", "starts_at"], name="main_vblock_detailer_idx"),
         ]
 
     def __str__(self):

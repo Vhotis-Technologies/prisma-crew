@@ -42,62 +42,73 @@ jobs:
         id: check-changes
         run: |
           if git diff --name-only HEAD~1 HEAD | grep -E '^prisma_detailer/' > /dev/null; then
-            echo "has_mobile_changes=true" >> $GITHUB_OUTPUT
+            echo "has_mobile_changes=true" >> "$GITHUB_OUTPUT"
             if git diff --name-only HEAD~1 HEAD | grep -E '^prisma_detailer/(package\.json|app\.json|eas\.json|app\.config\.js|app\.config\.ts|android/|ios/)' > /dev/null; then
-              echo "needs_native_build=true" >> $GITHUB_OUTPUT
+              echo "needs_native_build=true" >> "$GITHUB_OUTPUT"
             else
-              echo "needs_native_build=false" >> $GITHUB_OUTPUT
+              echo "needs_native_build=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "has_mobile_changes=false" >> $GITHUB_OUTPUT
-            echo "needs_native_build=false" >> $GITHUB_OUTPUT
+            echo "has_mobile_changes=false" >> "$GITHUB_OUTPUT"
+            echo "needs_native_build=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Determine update type and branch
         id: update-info
         run: |
           if [ "${{ github.ref }}" = "refs/heads/master" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "branch=production" >> $GITHUB_OUTPUT
-            echo "message=🚀 Production update: ${{ github.event.head_commit.message }}" >> $GITHUB_OUTPUT
-            echo "channel=production" >> $GITHUB_OUTPUT
-            echo "environment=production" >> $GITHUB_OUTPUT
+            echo "branch=production" >> "$GITHUB_OUTPUT"
+            echo "channel=production" >> "$GITHUB_OUTPUT"
+            echo "environment=production" >> "$GITHUB_OUTPUT"
+            echo "eas_profile=production" >> "$GITHUB_OUTPUT"
           else
-            echo "branch=staging" >> $GITHUB_OUTPUT
-            echo "message=🧪 Staging update: ${{ github.event.head_commit.message }}" >> $GITHUB_OUTPUT
-            echo "channel=staging" >> $GITHUB_OUTPUT
-            echo "environment=staging" >> $GITHUB_OUTPUT
+            echo "branch=staging" >> "$GITHUB_OUTPUT"
+            echo "channel=staging" >> "$GITHUB_OUTPUT"
+            echo "environment=staging" >> "$GITHUB_OUTPUT"
+            echo "eas_profile=staging" >> "$GITHUB_OUTPUT"
           fi
+          # Multiline commit messages must not be written with echo >> $GITHUB_OUTPUT
+          {
+            echo "message<<EOF"
+            if [ "${{ github.ref }}" = "refs/heads/master" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "Production update: ${{ github.event.head_commit.message }}"
+            else
+              echo "Staging update: ${{ github.event.head_commit.message }}"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build native app (if needed)
         if: steps.check-changes.outputs.needs_native_build == 'true'
         run: |
-          echo "🏗️ Building native app due to native changes..."
-          if [ "${{ steps.update-info.outputs.branch }}" = "production" ]; then
-            eas build --platform all --branch ${{ steps.update-info.outputs.branch }} --non-interactive --auto-submit
-          else
-            eas build --platform all --branch ${{ steps.update-info.outputs.branch }} --non-interactive
-          fi
+          echo "Building native app due to native changes..."
+          # Internal APK / distribution builds — do not auto-submit to stores.
+          eas build --platform all --profile ${{ steps.update-info.outputs.eas_profile }} --non-interactive
 
       - name: Publish OTA update
         if: steps.check-changes.outputs.has_mobile_changes == 'true'
         run: |
-          echo "📱 Publishing OTA update..."
-          eas update --branch ${{ steps.update-info.outputs.branch }} --message "${{ steps.update-info.outputs.message }}"
+          echo "Publishing OTA update..."
+          # --environment sets EXPO_PUBLIC_APP_ENV via the EAS profile / project env
+          eas update \
+            --branch ${{ steps.update-info.outputs.branch }} \
+            --environment ${{ steps.update-info.outputs.environment }} \
+            --message "${{ steps.update-info.outputs.message }}"
 
       - name: Notify deployment status
         if: always()
         run: |
           if [ "${{ steps.check-changes.outputs.has_mobile_changes }}" = "true" ]; then
             if [ "${{ steps.check-changes.outputs.needs_native_build }}" = "true" ]; then
-              echo "✅ Native build + OTA update published to ${{ steps.update-info.outputs.branch }} branch"
+              echo "Native build + OTA update published to ${{ steps.update-info.outputs.branch }} branch"
             else
-              echo "✅ OTA update published to ${{ steps.update-info.outputs.branch }} branch"
+              echo "OTA update published to ${{ steps.update-info.outputs.branch }} branch"
             fi
           else
-            echo "⏭️ No mobile changes detected, skipping mobile deployment"
+            echo "No mobile changes detected, skipping mobile deployment"
           fi
-          echo "📱 Channel: ${{ steps.update-info.outputs.channel }}"
-          echo "🌍 Environment: ${{ steps.update-info.outputs.environment }}"
+          echo "Channel: ${{ steps.update-info.outputs.channel }}"
+          echo "Environment: ${{ steps.update-info.outputs.environment }}"
 
   deploy-backend-production:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
@@ -137,7 +148,7 @@ jobs:
         run: |
           echo "Waiting for server to start..."
           sleep 30
-          curl -f --connect-timeout 10 --max-time 30 http://${{ secrets.DO_HOST }}:8001/ || \
+          curl -f --connect-timeout 10 --max-time 30 http://${{ secrets.DO_HOST }}:8001/health || \
           echo "Server may still be starting, but deployment completed successfully"
 
   deploy-backend-staging:
@@ -178,5 +189,5 @@ jobs:
         run: |
           echo "Waiting for staging server..."
           sleep 30
-          curl -f --connect-timeout 10 --max-time 30 http://${{ secrets.DO_HOST }}:8200/ || \
+          curl -f --connect-timeout 10 --max-time 30 http://${{ secrets.DO_HOST }}:8200/health || \
           echo "Staging server may still be starting, but deployment completed successfully"

@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Prisma Crew",
+    "slug": "prisma_detailer",
+    "version": "1.0.0",
+    "owner": "vhotis-technologies",
+    "orientation": "portrait",
+    "icon": "./assets/images/logo.png",
+    "scheme": "prismadetailer",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.prismavalet.crew",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera to capture before and after photos of vehicle detailing jobs.",
+        "UIBackgroundModes": ["location"]
+      },
+      "config": { "usesNonExemptEncryption": false }
+    },
+    "android": {
+      "adaptiveIcon": { "foregroundImage": "./assets/images/logo.png", "backgroundColor": "#ffffff" },
+      "googleServicesFile": "./google-services.json",
+      "edgeToEdgeEnabled": true,
+      "package": "com.prismavalet.crew",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": { "bundler": "metro", "output": "static", "favicon": "./assets/images/logo.png" },
+    "plugins": [
+      "@react-native-firebase/app",
+      "@react-native-firebase/perf",
+      "expo-router",
+      ["expo-splash-screen", { "image": "./assets/images/logo.png", "imageWidth": 200, "resizeMode": "contain", "backgroundColor": "#ffffff" }],
+      "expo-secure-store",
+      ["expo-notifications", { "icon": "./assets/images/logo.png", "color": "#ffffff" }],
+      ["expo-location", { "locationAlwaysAndWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to find nearby services and provide location-based features." }],
+      ["expo-camera", { "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to capture before and after photos of vehicle detailing services." }]
+    ],
+    "updates": { "enabled": true, "checkAutomatically": "ON_LOAD", "fallbackToCacheTimeout": 30000, "url": "https://u.expo.dev/19cf1878-0602-4768-b678-6886a2b94358" },
+    "runtimeVersion": { "policy": "fingerprint" },
+    "experiments": { "typedRoutes": true },
+    "extra": {
+      "detailer_app_url": "https://crew.prismavalet.com",
+      "customer_app_url": "https://client.prismavalet.com",
+      "websockets_url": "wss://crew.prismavalet.com/ws/support-chat/",
+      "router": {},
+      "eas": { "projectId": "19cf1878-0602-4768-b678-6886a2b94358" }
+    }
+  }
+}

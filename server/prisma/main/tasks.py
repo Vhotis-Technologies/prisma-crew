@@ -20,6 +20,9 @@ from main.utils.redis_streams import stream_add, STREAM_JOB_EVENTS
 import logging
 
 _obs = logging.getLogger("main.observability")
+logger = logging.getLogger(__name__)
+
+_DEFAULT_RETRY = dict(bind=True, autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={"max_retries": 3}, retry_jitter=True)
 
 
 def _stream_job_event(event, payload, request_id=None):
@@ -72,8 +75,8 @@ def _json_dumps_safe(obj):
     return json.dumps(obj, cls=Encoder)
 
 
-@shared_task
-def send_welcome_email(user_email):
+@shared_task(**_DEFAULT_RETRY)
+def send_welcome_email(self, user_email):
     """
     Send the post-registration welcome email to a new detailer.
 
@@ -87,13 +90,14 @@ def send_welcome_email(user_email):
     html_message = render_to_string('welcome_email.html')
     try:
         graph_send_mail(subject, html_message, user_email)
-        return f"Welcome email sent successfully to {user_email}"
-    except Exception as e:
-        return f"Failed to send welcome email: {str(e)}"
+        return "Welcome email sent successfully"
+    except Exception as exc:
+        logger.exception("task_failed task=send_welcome_email")
+        raise
 
 
-@shared_task
-def send_booking_confirmation_email(detailer_email, booking_reference, appointment_date, appointment_time, address, service_type_name, owner_note, total_amount):
+@shared_task(**_DEFAULT_RETRY)
+def send_booking_confirmation_email(self, detailer_email, booking_reference, appointment_date, appointment_time, address, service_type_name, owner_note, total_amount):
     """
     Notify the assigned detailer of a new booking via email.
 
@@ -121,13 +125,14 @@ def send_booking_confirmation_email(detailer_email, booking_reference, appointme
         'total_amount': total_amount})
     try:
         graph_send_mail(subject, html_message, detailer_email)
-        return f"Booking confirmation email sent successfully to {detailer_email}"
-    except Exception as e:
-        return f"Failed to send booking confirmation email: {str(e)}"
+        return f"Booking confirmation email sent booking_reference={booking_reference}"
+    except Exception:
+        logger.exception("task_failed task=send_booking_confirmation_email booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def publish_job_acceptance(booking_reference, detailer_email_or_list, detailer_name=None, detailer_phone=None, detailer_rating=0.0, request_id=None):
+@shared_task(**_DEFAULT_RETRY)
+def publish_job_acceptance(self, booking_reference, detailer_email_or_list, detailer_name=None, detailer_phone=None, detailer_rating=0.0, request_id=None):
     """
     Publish a job-assigned event to Redis for the client app.
 
@@ -183,12 +188,13 @@ def publish_job_acceptance(booking_reference, detailer_email_or_list, detailer_n
             message_data['detailer'] = detailers_payload[0]
         msg_id = _stream_job_event("job_acceptance", message_data, request_id=request_id)
         return f"Job assigned event published to stream: {msg_id}"
-    except Exception as e:
-        return f"Failed to publish job assigned event to redis: {str(e)}"
+    except Exception:
+        logger.exception("task_failed task=publish_job_acceptance booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def publish_job_reassigned(booking_reference, old_detailer_ids, new_detailers_payload, is_bulk=False):
+@shared_task(**_DEFAULT_RETRY)
+def publish_job_reassigned(self, booking_reference, old_detailer_ids, new_detailers_payload, is_bulk=False):
     """
     Publish ``job_reassigned`` to Redis so the client app can swap assigned detailers.
 
@@ -223,12 +229,13 @@ def publish_job_reassigned(booking_reference, old_detailer_ids, new_detailers_pa
         }
         msg_id = _stream_job_event("job_reassigned", message_data)
         return f"Job reassigned event published to stream: {msg_id}"
-    except Exception as e:
-        return f"Failed to publish job reassigned event: {str(e)}"
+    except Exception:
+        logger.exception("task_failed task=publish_job_reassigned booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def publish_job_started(booking_reference, skip_client_notification=False):
+@shared_task(**_DEFAULT_RETRY)
+def publish_job_started(self, booking_reference, skip_client_notification=False):
     """
     Publish ``job_started`` to Redis with current before images from the detailer Job.
 
@@ -278,12 +285,13 @@ def publish_job_started(booking_reference, skip_client_notification=False):
                 message_data['skip_client_notification'] = True
         msg_id = _stream_job_event("job_started", message_data)
         return f"Job started published to stream: {msg_id}"
-    except Exception as e:
-        return f"Failed to publish job started to redis: {str(e)}"
+    except Exception:
+        logger.exception("task_failed task=publish_job_started booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def publish_job_completed(booking_reference, skip_client_notification=False):
+@shared_task(**_DEFAULT_RETRY)
+def publish_job_completed(self, booking_reference, skip_client_notification=False):
     """
     Publish ``job_completed`` to Redis with after images and optional fleet maintenance.
 
@@ -338,12 +346,13 @@ def publish_job_completed(booking_reference, skip_client_notification=False):
                 message_data['skip_client_notification'] = True
         msg_id = _stream_job_event("job_completed", message_data)
         return f"Job completed published to stream: {msg_id}"
-    except Exception as e:
-        return f"Failed to publish job completed to redis: {str(e)}"
+    except Exception:
+        logger.exception("task_failed task=publish_job_completed booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def send_appointment_cancellation_email(booking_reference, detailer_email, appointment_date, appointment_time):
+@shared_task(**_DEFAULT_RETRY)
+def send_appointment_cancellation_email(self, booking_reference, detailer_email, appointment_date, appointment_time):
     """
     Email the detailer that an appointment was cancelled.
 
@@ -364,13 +373,14 @@ def send_appointment_cancellation_email(booking_reference, detailer_email, appoi
             'appointment_time': appointment_time,
         })
         graph_send_mail(subject, html_message, detailer_email)
-        return f"Appointment cancellation email sent successfully to {detailer_email}"
-    except Exception as e:
-        return f"Failed to send appointment cancellation email: {str(e)}"
+        return f"Appointment cancellation email sent booking_reference={booking_reference}"
+    except Exception:
+        logger.exception("task_failed task=send_appointment_cancellation_email booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def send_appointment_rescheduling_email(booking_reference, detailer_email, new_appointment_date, new_appointment_time, total_amount):
+@shared_task(**_DEFAULT_RETRY)
+def send_appointment_rescheduling_email(self, booking_reference, detailer_email, new_appointment_date, new_appointment_time, total_amount):
     """
     Email the detailer that an appointment was rescheduled.
 
@@ -393,13 +403,14 @@ def send_appointment_rescheduling_email(booking_reference, detailer_email, new_a
             'total_amount': total_amount,
         })
         graph_send_mail(subject, html_message, detailer_email)
-        return f"Appointment rescheduling email sent successfully to {detailer_email}"
-    except Exception as e:
-        return f"Failed to send appointment rescheduling email: {str(e)}"
+        return f"Appointment rescheduling email sent booking_reference={booking_reference}"
+    except Exception:
+        logger.exception("task_failed task=send_appointment_rescheduling_email booking_reference=%s", booking_reference)
+        raise
 
 
-@shared_task
-def send_websocket_notification(user_id, booking_reference, status, message):
+@shared_task(**_DEFAULT_RETRY)
+def send_websocket_notification(self, user_id, booking_reference, status, message):
     """
     Push a booking status update to the detailer's WebSocket group.
 
@@ -426,12 +437,17 @@ def send_websocket_notification(user_id, booking_reference, status, message):
             }
         )
     except Exception:
-        return False
+        logger.exception(
+            "task_failed task=send_websocket_notification user_id=%s booking_reference=%s",
+            user_id,
+            booking_reference,
+        )
+        raise
     return True
 
 
-@shared_task
-def create_notification(user_id, title, type, status, message):
+@shared_task(**_DEFAULT_RETRY)
+def create_notification(self, user_id, title, type, status, message):
     """
     Persist an in-app notification row for a detailer user.
 
@@ -445,8 +461,8 @@ def create_notification(user_id, title, type, status, message):
     Returns:
         bool: True when created, False when user missing or on error.
     """
+    from main.models import Notification, User
     try:
-        from main.models import Notification, User
         user = User.objects.get(id=user_id)
         Notification.objects.create(
             user=user,
@@ -456,8 +472,12 @@ def create_notification(user_id, title, type, status, message):
             message=message
         )
         return True
-    except Exception:
+    except User.DoesNotExist:
+        logger.warning("task_skipped task=create_notification reason=user_missing user_id=%s", user_id)
         return False
+    except Exception:
+        logger.exception("task_failed task=create_notification user_id=%s", user_id)
+        raise
 
 
 def _normalize_push_data(type_or_data, title, message):
@@ -480,8 +500,8 @@ def _normalize_push_data(type_or_data, title, message):
     return data
 
 
-@shared_task
-def send_push_notification(user_id, title, message, type):
+@shared_task(**_DEFAULT_RETRY)
+def send_push_notification(self, user_id, title, message, type):
     """
     Send an Expo push notification to a detailer user.
 
@@ -497,14 +517,16 @@ def send_push_notification(user_id, title, message, type):
     Returns:
         str: Human-readable result for the Celery result backend.
     """
+    from main.models import User
     try:
-        from main.models import User
         user = User.objects.get(id=user_id)
 
         if not user.notification_token:
+            logger.info("push_skipped user_id=%s reason=no_token", user_id)
             return f"Push notification not sent: User {user_id} has no notification token"
         
         if not user.allow_push_notifications:
+            logger.info("push_skipped user_id=%s reason=disabled", user_id)
             return f"Push notification not sent: User {user_id} has disabled push notifications"
         
         push_data = _normalize_push_data(type, title, message)
@@ -525,14 +547,18 @@ def send_push_notification(user_id, title, message, type):
 
         if response and hasattr(response, "data") and response.data:
             return f"Push notification sent successfully to user {user_id}"
-        return f"Push notification failed for user {user_id}: Invalid response"
-        
-    except Exception as e:
-        return f"Failed to send push notification to user {user_id}: {str(e)}"
+        logger.error("push_failed user_id=%s reason=invalid_response", user_id)
+        raise RuntimeError(f"Push notification failed for user {user_id}: Invalid response")
+    except User.DoesNotExist:
+        logger.warning("task_skipped task=send_push_notification reason=user_missing user_id=%s", user_id)
+        return f"Push notification not sent: User {user_id} not found"
+    except Exception:
+        logger.exception("task_failed task=send_push_notification user_id=%s", user_id)
+        raise
 
 
-@shared_task
-def send_password_reset_email(user_email, user_name, reset_token):
+@shared_task(**_DEFAULT_RETRY)
+def send_password_reset_email(self, user_email, user_name, reset_token):
     """
     Send a password reset link email with a one-hour expiry notice.
 
@@ -557,9 +583,10 @@ def send_password_reset_email(user_email, user_name, reset_token):
     
     try:
         graph_send_mail(subject, html_message, user_email)
-        return f"Password reset email sent successfully to {user_email}"
-    except Exception as e:
-        return f"Failed to send password reset email: {str(e)}"
+        return "Password reset email sent successfully"
+    except Exception:
+        logger.exception("task_failed task=send_password_reset_email")
+        raise
 
 
 @shared_task
@@ -624,8 +651,8 @@ def check_upcoming_jobs():
     return "check_upcoming_jobs is disabled"
 
 
-@shared_task
-def send_job_closing_notification(job_id):
+@shared_task(**_DEFAULT_RETRY)
+def send_job_closing_notification(self, job_id):
     """
     Send a 15-minute-before-end reminder push for an in-progress job.
 
@@ -654,5 +681,6 @@ def send_job_closing_notification(job_id):
         
     except Job.DoesNotExist:
         return f"Job with ID {job_id} not found"
-    except Exception as e:
-        return f"Failed to send closing notification: {str(e)}"
+    except Exception:
+        logger.exception("task_failed task=send_job_closing_notification job_id=%s", job_id)
+        raise

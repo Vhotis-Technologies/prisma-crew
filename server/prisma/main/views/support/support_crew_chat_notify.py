@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from main.models import User
 from main.tasks import create_notification, send_push_notification
+from main.utils.uuid_helpers import parse_uuid
 from main.views.support.support_permission_access import SupportPermissionAccess
 
 logger = logging.getLogger(__name__)
@@ -30,14 +31,20 @@ class SupportCrewChatNotifyView(APIView):
         body = (request.data.get("body") or "").strip()
         sender_name = (request.data.get("sender_name") or "Support").strip()
 
-        if not crew_user_id or not thread_id or not body:
+        crew_uid = parse_uuid(crew_user_id)
+        if not thread_id or not body:
             return Response(
                 {"error": "crew_user_id, thread_id, and body are required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if crew_uid is None:
+            return Response(
+                {"error": "Invalid crew_user_id.", "code": "invalid_uuid"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
-            user = User.objects.get(id=crew_user_id)
+            user = User.objects.get(id=crew_uid)
         except User.DoesNotExist:
             return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
 

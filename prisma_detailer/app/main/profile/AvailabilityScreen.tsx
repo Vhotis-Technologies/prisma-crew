@@ -56,7 +56,7 @@ export default function AvailabilityScreen() {
     () =>
       selectedDates
         .filter((date) =>
-          date.timeSlots.some((slot) => slot.isSelected && !slot.isBlockedByJob),
+          date.timeSlots?.some((slot) => slot.isSelected && !slot.isBlockedByJob),
         )
         .map((date) => date.date),
     [selectedDates],
@@ -65,7 +65,7 @@ export default function AvailabilityScreen() {
   const jobDates = useMemo(
     () =>
       selectedDates
-        .filter((date) => date.timeSlots.some((slot) => slot.isBlockedByJob))
+        .filter((date) => date.timeSlots?.some((slot) => slot.isBlockedByJob))
         .map((date) => date.date),
     [selectedDates],
   );
@@ -79,21 +79,21 @@ export default function AvailabilityScreen() {
       setOpenDate(null);
       return;
     }
+    const knownBusy =
+      selectedDates
+        .find((item) => item.date === date)
+        ?.timeSlots?.filter((slot) => slot.isBlockedByJob)
+        .map((slot) => slot.time) ?? [];
     setPendingDate(date);
     try {
       const data = await fetchBusyTimes(date).unwrap();
-      openDateWithBusySlots(date, data.busySlots);
-      setOpenDate(date);
+      const busySlots = Array.isArray(data?.busySlots) ? data.busySlots : knownBusy;
+      openDateWithBusySlots(date, busySlots);
     } catch {
-      setAlertConfig({
-        isVisible: true,
-        title: "Could not load this date",
-        message: "Try again in a moment.",
-        type: "error",
-        onConfirm: () => {},
-      });
+      openDateWithBusySlots(date, knownBusy);
     } finally {
       setPendingDate(null);
+      setOpenDate(date);
     }
   };
 

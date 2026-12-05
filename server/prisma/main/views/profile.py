@@ -14,6 +14,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from django.db.models import Sum, Avg, Q
 from main.models import Job, Review, Earning, Detailer
+from main.util.media_helper import stable_media_url_for_file
 from main.utils.redis_geo import update_detailer_location
 
 
@@ -112,6 +113,51 @@ class ProfileView(APIView):
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def _get_user_profile(self, request):
+        """
+        Return the authenticated detailer's account + profile (no tokens).
+
+        Shape mirrors the login ``user`` payload so the app can refresh profile state.
+        """
+        try:
+            detailer = Detailer.objects.select_related("user").get(user=request.user)
+        except Detailer.DoesNotExist:
+            return Response(
+                {"error": "Detailer profile not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        user = request.user
+        image_url = None
+        if user.image:
+            image_url = stable_media_url_for_file(user.image)
+        return Response(
+            {
+                "user": {
+                    "id": str(user.id),
+                    "first_name": user.first_name,
+                    "last_name": user.last_name,
+                    "email": user.email,
+                    "phone": user.phone,
+                    "image": image_url,
+                    "address": detailer.address,
+                    "city": detailer.city,
+                    "post_code": detailer.post_code,
+                    "country": detailer.country,
+                    "latitude": detailer.latitude,
+                    "longitude": detailer.longitude,
+                    "allow_push_notifications": user.allow_push_notifications,
+                    "allow_email_notifications": user.allow_email_notifications,
+                    "allow_marketing_emails": user.allow_marketing_emails,
+                    "is_verified": detailer.is_verified,
+                    "is_active": detailer.is_active,
+                    "is_available": detailer.is_available,
+                    "rating": detailer.rating,
+                    "detailer_id": str(detailer.id),
+                }
+            },
+            status=status.HTTP_200_OK,
+        )
 
     def _update_push_notification_token(self, request):
         """

@@ -13,11 +13,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from main.services.google_places import autocomplete, place_details, places_configured
-from main.utils.ratelimit_helpers import rate_limit_json_response
 
 
+# Public for onboarding (no JWT yet). Keep AllowAny but tighten rate limit hard.
 @method_decorator(
-    ratelimit(key="ip", rate="120/m", method="GET", block=rate_limit_json_response),
+    ratelimit(key="ip", rate="30/m", method="GET", block=True),
     name="get",
 )
 class PlacesView(APIView):
@@ -25,6 +25,9 @@ class PlacesView(APIView):
     ``GET places/autocomplete/?input=...&latitude=...&longitude=...&radius=...``
     ``GET places/details/?place_id=...``
     ``GET places/status/`` — whether the server has a Places key configured.
+
+    Left public so registration address search works before login; rate-limited
+    to 30/min per IP (was 120/min) to reduce key-abuse risk.
     """
 
     permission_classes = [AllowAny]
