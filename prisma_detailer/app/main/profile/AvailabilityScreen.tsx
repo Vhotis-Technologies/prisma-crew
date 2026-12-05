@@ -56,7 +56,7 @@ export default function AvailabilityScreen() {
     () =>
       selectedDates
         .filter((date) =>
-          date.timeSlots.some((slot) => slot.isSelected && !slot.isBlockedByJob),
+          date.timeSlots?.some((slot) => slot.isSelected && !slot.isBlockedByJob),
         )
         .map((date) => date.date),
     [selectedDates],
@@ -65,7 +65,7 @@ export default function AvailabilityScreen() {
   const jobDates = useMemo(
     () =>
       selectedDates
-        .filter((date) => date.timeSlots.some((slot) => slot.isBlockedByJob))
+        .filter((date) => date.timeSlots?.some((slot) => slot.isBlockedByJob))
         .map((date) => date.date),
     [selectedDates],
   );
@@ -82,13 +82,24 @@ export default function AvailabilityScreen() {
     setPendingDate(date);
     try {
       const data = await fetchBusyTimes(date).unwrap();
-      openDateWithBusySlots(date, data.busySlots);
+      const busySlots = Array.isArray(data?.busySlots) ? data.busySlots : [];
+      openDateWithBusySlots(date, busySlots);
       setOpenDate(date);
-    } catch {
+    } catch (err: unknown) {
+      const data =
+        err && typeof err === "object" && "data" in err
+          ? (err as { data?: { error?: string } | string }).data
+          : undefined;
+      const message =
+        typeof data === "string"
+          ? data
+          : typeof data?.error === "string"
+            ? data.error
+            : "Try again in a moment.";
       setAlertConfig({
         isVisible: true,
         title: "Could not load this date",
-        message: "Try again in a moment.",
+        message,
         type: "error",
         onConfirm: () => {},
       });

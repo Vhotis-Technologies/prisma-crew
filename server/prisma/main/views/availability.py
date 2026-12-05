@@ -72,41 +72,61 @@ def _range_to_hour_slots(start_min, end_min):
     return out
 
 
-def _valet_windows(detailer, start_date, end_date):
-    """Active valet-day windows for this detailer, as local date plus start and end."""
-    from main.models import ValetDayBlock
-
+def _local_wall(value):
+    """Return an aware datetime in the current timezone. Naive values are treated as local."""
+    if value is None:
+        return None
     tz = timezone.get_current_timezone()
-    window_start = timezone.make_aware(datetime.combine(start_date, time.min), tz)
-    window_end = timezone.make_aware(datetime.combine(end_date + timedelta(days=1), time.min), tz)
-    rows = ValetDayBlock.objects.filter(
-        detailer=detailer,
-        status=ValetDayBlock.STATUS_ACTIVE,
-        starts_at__lt=window_end,
-        ends_at__gt=window_start,
-    ).order_by("starts_at")
-    windows = []
-    hours_by_date = {}
-    for row in rows:
-        local_start = timezone.localtime(row.starts_at, tz)
-        local_end = timezone.localtime(row.ends_at, tz)
-        day = max(local_start.date(), start_date)
-        last = min(local_end.date(), end_date)
-        while day <= last:
-            start_min = 0 if day > local_start.date() else local_start.hour * 60 + local_start.minute
-            end_min = 24 * 60 if day < local_end.date() else local_end.hour * 60 + local_end.minute
-            key = day.isoformat()
-            hours_by_date.setdefault(key, set()).update(_range_to_hour_slots(start_min, end_min))
-            if day == local_start.date():
-                windows.append(
-                    {
-                        "date": key,
-                        "start": local_start.strftime("%H:%M"),
-                        "end": local_end.strftime("%H:%M"),
-                    }
-                )
-            day += timedelta(days=1)
-    return windows, hours_by_date
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, tz)
+    return timezone.localtime(value, tz)
+
+
+def _valet_windows(detailer, start_date, end_date):
+    """Active valet-day windows for this detailer, as local date plus start and end.
+
+    A lookup failure returns no windows so the crew calendar can still open the day.
+    """
+    try:
+        from main.models import ValetDayBlock
+
+        tz = timezone.get_current_timezone()
+        window_start = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+        window_end = window_start + timedelta(days=(end_date - start_date).days + 1)
+        rows = ValetDayBlock.objects.filter(
+            detailer=detailer,
+            status=ValetDayBlock.STATUS_ACTIVE,
+            starts_at__lt=window_end,
+            ends_at__gt=window_start,
+        ).order_by("starts_at")
+        windows = []
+        hours_by_date = {}
+        for row in rows:
+            local_start = _local_wall(row.starts_at)
+            local_end = _local_wall(row.ends_at)
+            if local_start is None or local_end is None:
+                continue
+            day = max(local_start.date(), start_date)
+            last = min(local_end.date(), end_date)
+            while day <= last:
+                start_min = 0 if day > local_start.date() else local_start.hour * 60 + local_start.minute
+                end_min = 24 * 60 if day < local_end.date() else local_end.hour * 60 + local_end.minute
+                key = day.isoformat()
+                hours_by_date.setdefault(key, set()).update(_range_to_hour_slots(start_min, end_min))
+                if day == local_start.date():
+                    windows.append(
+                        {
+                            "date": key,
+                            "start": local_start.strftime("%H:%M"),
+                            "end": local_end.strftime("%H:%M"),
+                        }
+                    )
+                day += timedelta(days=1)
+        return windows, hours_by_date
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Could not load valet windows")
+        return [], {}
 
 
 class AvailabilityView(APIView):
@@ -864,8 +884,14 @@ class AvailabilityView(APIView):
             ).distinct().select_related("service_type")
             busy = set()
             for job in jobs:
-                start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
-                end_min = start_min + job.slot_duration_minutes()
+                clock = job.appointment_time
+                if clock is None:
+                    continue
+                try:
+                    start_min = clock.hour * 60 + clock.minute
+                    end_min = start_min + job.slot_duration_minutes()
+                except Exception:
+                    continue
                 busy |= _range_to_hour_slots(start_min, end_min)
             _windows, valet_hours = _valet_windows(detailer, target_date, target_date)
             busy |= valet_hours.get(date_str, set())
