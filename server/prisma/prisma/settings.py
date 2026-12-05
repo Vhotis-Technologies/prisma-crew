@@ -461,6 +461,9 @@ FIELD_ENCRYPTION_KEY = (os.getenv('FIELD_ENCRYPTION_KEY') or '').strip()
 # Google Places proxy for address autocomplete/details (detailer app).
 GOOGLE_PLACES_API_KEY = os.getenv('GOOGLE_PLACES_API_KEY', '')
 
+# Pricing / tax: single source of truth is main.utils.business_constants
+# (VAT 13.5%, travel surcharge EUR 10). Do not hard-code these elsewhere.
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
