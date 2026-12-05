@@ -79,32 +79,21 @@ export default function AvailabilityScreen() {
       setOpenDate(null);
       return;
     }
+    const knownBusy =
+      selectedDates
+        .find((item) => item.date === date)
+        ?.timeSlots?.filter((slot) => slot.isBlockedByJob)
+        .map((slot) => slot.time) ?? [];
     setPendingDate(date);
     try {
       const data = await fetchBusyTimes(date).unwrap();
-      const busySlots = Array.isArray(data?.busySlots) ? data.busySlots : [];
+      const busySlots = Array.isArray(data?.busySlots) ? data.busySlots : knownBusy;
       openDateWithBusySlots(date, busySlots);
-      setOpenDate(date);
-    } catch (err: unknown) {
-      const data =
-        err && typeof err === "object" && "data" in err
-          ? (err as { data?: { error?: string } | string }).data
-          : undefined;
-      const message =
-        typeof data === "string"
-          ? data
-          : typeof data?.error === "string"
-            ? data.error
-            : "Try again in a moment.";
-      setAlertConfig({
-        isVisible: true,
-        title: "Could not load this date",
-        message,
-        type: "error",
-        onConfirm: () => {},
-      });
+    } catch {
+      openDateWithBusySlots(date, knownBusy);
     } finally {
       setPendingDate(null);
+      setOpenDate(date);
     }
   };
 

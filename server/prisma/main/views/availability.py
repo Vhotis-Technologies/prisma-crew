@@ -787,20 +787,27 @@ class AvailabilityView(APIView):
                     hour_str = f"{m // 60:02d}:{m % 60:02d}"
                     date_to_unavailable_hours[d].add(hour_str)
 
-            jobs = Job.objects.filter(
-                Q(primary_detailer=detailer) | Q(detailers=detailer),
-                appointment_date__date__gte=today,
-                appointment_date__date__lte=end_date,
-                status__in=["pending", "accepted", "in_progress"],
-            ).distinct().select_related("service_type")
             date_to_job_hours = {}
-            for job in jobs:
-                d = job.appointment_date.date().isoformat()
-                if d not in date_to_job_hours:
-                    date_to_job_hours[d] = set()
-                start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
-                end_min = start_min + job.slot_duration_minutes()
-                date_to_job_hours[d] |= _range_to_hour_slots(start_min, end_min)
+            try:
+                jobs = Job.objects.filter(
+                    Q(primary_detailer=detailer) | Q(detailers=detailer),
+                    appointment_date__date__gte=today,
+                    appointment_date__date__lte=end_date,
+                    status__in=["pending", "accepted", "in_progress"],
+                ).distinct().select_related("service_type")
+                for job in jobs:
+                    if job.appointment_date is None or job.appointment_time is None:
+                        continue
+                    local_when = _local_wall(job.appointment_date)
+                    if local_when is None:
+                        continue
+                    d = local_when.date().isoformat()
+                    start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
+                    end_min = start_min + job.slot_duration_minutes()
+                    date_to_job_hours.setdefault(d, set()).update(_range_to_hour_slots(start_min, end_min))
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not load job hours for availability")
             valet_windows, valet_hours = _valet_windows(detailer, today, end_date)
             for day_key, hours in valet_hours.items():
                 date_to_job_hours.setdefault(day_key, set()).update(hours)
@@ -877,22 +884,23 @@ class AvailabilityView(APIView):
                     {"date": date_str, "busySlots": []},
                     status=status.HTTP_200_OK,
                 )
-            jobs = Job.objects.filter(
-                Q(primary_detailer=detailer) | Q(detailers=detailer),
-                appointment_date__date=target_date,
-                status__in=["pending", "accepted", "in_progress"],
-            ).distinct().select_related("service_type")
             busy = set()
-            for job in jobs:
-                clock = job.appointment_time
-                if clock is None:
-                    continue
-                try:
+            try:
+                jobs = Job.objects.filter(
+                    Q(primary_detailer=detailer) | Q(detailers=detailer),
+                    appointment_date__date=target_date,
+                    status__in=["pending", "accepted", "in_progress"],
+                ).distinct().select_related("service_type")
+                for job in jobs:
+                    clock = job.appointment_time
+                    if clock is None:
+                        continue
                     start_min = clock.hour * 60 + clock.minute
                     end_min = start_min + job.slot_duration_minutes()
-                except Exception:
-                    continue
-                busy |= _range_to_hour_slots(start_min, end_min)
+                    busy |= _range_to_hour_slots(start_min, end_min)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("Could not load job hours for %s", date_str)
             _windows, valet_hours = _valet_windows(detailer, target_date, target_date)
             busy |= valet_hours.get(date_str, set())
             # Jobs only. Saved unavailability stays editable so crew can lift a lockout.
