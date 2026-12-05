@@ -458,6 +458,9 @@ SUPPORT_API_URL = (os.getenv('SUPPORT_API_URL') or '').strip()
 CLIENT_SERVER_SECRET = (os.getenv('CLIENT_SERVER_SECRET') or '').strip()
 FIELD_ENCRYPTION_KEY = (os.getenv('FIELD_ENCRYPTION_KEY') or '').strip()
 
+# Pricing / tax: single source of truth is main.utils.business_constants
+# (VAT 13.5%, travel surcharge EUR 10). Do not hard-code these elsewhere.
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
