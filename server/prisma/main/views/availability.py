@@ -72,6 +72,43 @@ def _range_to_hour_slots(start_min, end_min):
     return out
 
 
+def _valet_windows(detailer, start_date, end_date):
+    """Active valet-day windows for this detailer, as local date plus start and end."""
+    from main.models import ValetDayBlock
+
+    tz = timezone.get_current_timezone()
+    window_start = timezone.make_aware(datetime.combine(start_date, time.min), tz)
+    window_end = timezone.make_aware(datetime.combine(end_date + timedelta(days=1), time.min), tz)
+    rows = ValetDayBlock.objects.filter(
+        detailer=detailer,
+        status=ValetDayBlock.STATUS_ACTIVE,
+        starts_at__lt=window_end,
+        ends_at__gt=window_start,
+    ).order_by("starts_at")
+    windows = []
+    hours_by_date = {}
+    for row in rows:
+        local_start = timezone.localtime(row.starts_at, tz)
+        local_end = timezone.localtime(row.ends_at, tz)
+        day = max(local_start.date(), start_date)
+        last = min(local_end.date(), end_date)
+        while day <= last:
+            start_min = 0 if day > local_start.date() else local_start.hour * 60 + local_start.minute
+            end_min = 24 * 60 if day < local_end.date() else local_end.hour * 60 + local_end.minute
+            key = day.isoformat()
+            hours_by_date.setdefault(key, set()).update(_range_to_hour_slots(start_min, end_min))
+            if day == local_start.date():
+                windows.append(
+                    {
+                        "date": key,
+                        "start": local_start.strftime("%H:%M"),
+                        "end": local_end.strftime("%H:%M"),
+                    }
+                )
+            day += timedelta(days=1)
+    return windows, hours_by_date
+
+
 class AvailabilityView(APIView):
     """
     Availability router: public slot/capacity for client booking; authenticated calendar for detailers.
@@ -744,6 +781,9 @@ class AvailabilityView(APIView):
                 start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
                 end_min = start_min + job.slot_duration_minutes()
                 date_to_job_hours[d] |= _range_to_hour_slots(start_min, end_min)
+            valet_windows, valet_hours = _valet_windows(detailer, today, end_date)
+            for day_key, hours in valet_hours.items():
+                date_to_job_hours.setdefault(day_key, set()).update(hours)
 
             all_dates = sorted(
                 set(date_to_unavailable_hours.keys()) | set(date_to_job_hours.keys())
@@ -773,6 +813,7 @@ class AvailabilityView(APIView):
             now = timezone.now()
             return Response({
                 "selectedDates": selected_dates,
+                "valetWindows": valet_windows,
                 "currentMonth": now.strftime("%Y-%m"),
                 "currentYear": now.year,
             }, status=status.HTTP_200_OK)
@@ -826,6 +867,8 @@ class AvailabilityView(APIView):
                 start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
                 end_min = start_min + job.slot_duration_minutes()
                 busy |= _range_to_hour_slots(start_min, end_min)
+            _windows, valet_hours = _valet_windows(detailer, target_date, target_date)
+            busy |= valet_hours.get(date_str, set())
             # Jobs only. Saved unavailability stays editable so crew can lift a lockout.
             busy_slots = sorted(busy)
             return Response(
@@ -911,6 +954,8 @@ class AvailabilityView(APIView):
                     start_min = job.appointment_time.hour * 60 + job.appointment_time.minute
                     end_min = start_min + job.slot_duration_minutes()
                     out |= _range_to_hour_slots(start_min, end_min)
+                _windows, valet_hours = _valet_windows(detailer_obj, date_obj, date_obj)
+                out |= valet_hours.get(date_obj.isoformat(), set())
                 return out
 
             for d, time_strings in dates_to_update:

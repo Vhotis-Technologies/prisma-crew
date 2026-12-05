@@ -2,13 +2,14 @@
  * Schedule — month calendar of today and upcoming assigned jobs. No prices.
  */
 import { useEffect, useMemo } from "react";
-import { View, RefreshControl, ScrollView } from "react-native";
+import { View, Pressable, RefreshControl, ScrollView } from "react-native";
 import dayjs from "dayjs";
 import { router } from "expo-router";
 import { Screen, JobRow, CrewText, EmptyState, PrimaryButton } from "@/app/components/ui/system";
 import { AvailabilityCalendar } from "@/app/components/ui/profile/AvailabilityCalendar";
 import { useThemeTokens } from "@/hooks/useThemeTokens";
 import { useAppointment } from "@/app/app-hooks/useAppointment";
+import { useGetAvailabilityQuery } from "@/app/store/api/availabilityApi";
 import type { JobCardProps } from "@/app/interfaces/AppointmentInterface";
 import { CrewRoutes } from "../crewRoutes";
 
@@ -27,6 +28,7 @@ export default function ScheduleScreen() {
     goToCurrentMonth,
     calendarDays,
   } = useAppointment();
+  const { data: availability } = useGetAvailabilityQuery();
 
   useEffect(() => {
     const today = dayjs();
@@ -47,6 +49,16 @@ export default function ScheduleScreen() {
       )
     : [];
 
+  const valetWindows = availability?.valetWindows ?? [];
+  const occupiedDates = useMemo(() => {
+    const dates = new Set<string>();
+    for (const day of availability?.selectedDates ?? []) {
+      if (day.timeSlots.some((slot) => slot.isBlockedByJob)) dates.add(day.date);
+    }
+    for (const window of valetWindows) dates.add(window.date);
+    return [...dates];
+  }, [availability, valetWindows]);
+  const dayWindows = valetWindows.filter((window) => window.date === active.format("YYYY-MM-DD"));
   const canGoPrevious = selectedMonth.isAfter(dayjs(), "month");
   const showJumpToToday = !active.isSame(dayjs(), "day");
 
@@ -86,6 +98,7 @@ export default function ScheduleScreen() {
           lockPast
           canGoPrevious={canGoPrevious}
           showLegend={false}
+          jobDates={occupiedDates}
         />
 
         {showJumpToToday ? (
@@ -100,7 +113,29 @@ export default function ScheduleScreen() {
           {active.format("dddd D MMMM")}
         </CrewText>
 
-        {jobs.length === 0 ? (
+        {dayWindows.map((window) => (
+          <Pressable
+            key={`${window.date}-${window.start}`}
+            onPress={() =>
+              router.push({ pathname: CrewRoutes.valetDay, params: { date: window.date } })
+            }
+            style={{
+              backgroundColor: colors.cards,
+              borderColor: colors.borders,
+              borderWidth: 1,
+              borderRadius: 12,
+              padding: spacing.md,
+              gap: 4,
+            }}
+          >
+            <CrewText variant="label">Venue valet · occupied</CrewText>
+            <CrewText variant="body">
+              {window.start}–{window.end}
+            </CrewText>
+          </Pressable>
+        ))}
+
+        {jobs.length === 0 && dayWindows.length === 0 ? (
           <EmptyState
             icon="calendar-outline"
             title="No jobs on this day"

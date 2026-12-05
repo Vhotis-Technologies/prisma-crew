@@ -30,6 +30,7 @@ export interface AvailabilityState {
 /** Shape returned by GET get_availability (currentMonth as string YYYY-MM) */
 export interface AvailabilityStateFromServer {
   selectedDates: AvailabilityDate[];
+  valetWindows?: Array<{ date: string; start: string; end: string }>;
   currentMonth?: string;
   currentYear?: number;
 }
