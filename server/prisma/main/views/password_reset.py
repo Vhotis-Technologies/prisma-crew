@@ -16,7 +16,6 @@ from rest_framework.permissions import AllowAny
 from django.contrib.auth.hashers import make_password
 from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.http import JsonResponse
 from django_ratelimit.decorators import ratelimit
 from datetime import timedelta
 from django.shortcuts import render
@@ -29,22 +28,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.exceptions import ValidationError
 
 
-def _password_reset_rate_limit_block(request):
-    """
-    Return 429 JSON when password-reset rate limit is exceeded.
-
-    Args:
-        request: Incoming HTTP request (unused).
-
-    Returns:
-        ``JsonResponse`` with status 429.
-    """
-    return JsonResponse({'detail': 'Too many requests. Try again later.'}, status=429)
-
-
-# Rate limit: 5 POST/min per IP — limits reset-email spam and token guessing
+# Rate limit: 5 POST/min per IP — limits reset-email spam and token guessing.
+# Ratelimited → JSON 429 via handler403 / DRF exception handler.
 @method_decorator(
-    ratelimit(key='ip', rate='5/m', method='POST', block=_password_reset_rate_limit_block),
+    ratelimit(key='ip', rate='5/m', method='POST', block=True),
     name='post',
 )
 class RequestPasswordResetView(APIView):
@@ -98,7 +85,7 @@ class RequestPasswordResetView(APIView):
 
 # Rate limit: 5 POST/min per IP — token validation endpoint
 @method_decorator(
-    ratelimit(key='ip', rate='5/m', method='POST', block=_password_reset_rate_limit_block),
+    ratelimit(key='ip', rate='5/m', method='POST', block=True),
     name='post',
 )
 class ValidateResetTokenView(APIView):
@@ -149,7 +136,7 @@ class ValidateResetTokenView(APIView):
 
 # Rate limit: 5 POST/min per IP — password change + JWT issuance
 @method_decorator(
-    ratelimit(key='ip', rate='5/m', method='POST', block=_password_reset_rate_limit_block),
+    ratelimit(key='ip', rate='5/m', method='POST', block=True),
     name='post',
 )
 class ResetPasswordView(APIView):

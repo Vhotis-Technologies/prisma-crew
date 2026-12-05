@@ -47,11 +47,23 @@ redis/data/dump.rdb
 .env
 .env.staging
 prisma_detailer/google-services.json
-prisma_detailer/eas.json
 prisma_detailer/prisma-client-f1fb0-firebase-adminsdk-fbsvc-7f6943df3f.json
 
 # Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
 .pytest_cache/
+*.sqlite3
+*.sqlite
+db.sqlite3
+
+# Logs (rotated on disk; never commit)
+*.log
+server/prisma/logs/
+logs/
+
+# Celery beat local schedule
+celerybeat-schedule
+celerybeat-schedule.*

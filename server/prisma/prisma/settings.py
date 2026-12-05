@@ -22,7 +22,8 @@ _IS_COLLECTSTATIC = any(
 _DEFAULT_REDIS_HOST = 'client_staging_redis' if IS_STAGING else 'prisma_redis'
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
-DEBUG = os.getenv('DEBUG') == 'True'
+# DEBUG must be explicitly enabled; defaults off so prod never ships traceback HTML.
+DEBUG = os.getenv('DEBUG', '').strip().lower() in ('1', 'true', 'yes')
 
 _DEFAULT_API = (
     'https://staging.crew.prismavalet.com'
@@ -86,11 +87,27 @@ if IS_STAGING:
     CORS_ALLOWED_ORIGIN_REGEXES = list(_STAGING_NGROK_CORS_REGEXES)
 CORS_ALLOW_CREDENTIALS = True
 
-_allowed_hosts_env = os.getenv('ALLOWED_HOSTS')
+# Prefer ALLOWED_HOSTS; accept DJANGO_ALLOWED_HOSTS for older compose files.
+# Never default to '*' — Host-header attacks / poisoned password-reset links.
+_allowed_hosts_env = (
+    os.getenv('ALLOWED_HOSTS') or os.getenv('DJANGO_ALLOWED_HOSTS') or ''
+).strip()
 if _allowed_hosts_env:
     ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(',') if h.strip()]
+elif IS_STAGING:
+    ALLOWED_HOSTS = [
+        'staging.crew.prismavalet.com',
+        'localhost',
+        '127.0.0.1',
+        'detailer_staging_server',
+    ]
 else:
-    ALLOWED_HOSTS = ['*']
+    ALLOWED_HOSTS = [
+        'crew.prismavalet.com',
+        'localhost',
+        '127.0.0.1',
+        'detailer_server',
+    ]
 if IS_STAGING and '*' not in ALLOWED_HOSTS:
     for suffix in ('.ngrok-free.app', '.ngrok.io', '.ngrok.app'):
         if suffix not in ALLOWED_HOSTS:
@@ -306,6 +323,7 @@ USE_TZ = True
 
 _redis_host = os.getenv('REDIS_HOST', _DEFAULT_REDIS_HOST)
 _redis_port = int(os.getenv('REDIS_PORT', '6379'))
+_redis_password = (os.getenv('REDIS_PASSWORD') or '').strip()
 if IS_STAGING:
     _redis_db_broker = int(os.getenv('REDIS_CELERY_BROKER_DB', '3'))
     _redis_db_result = int(os.getenv('REDIS_CELERY_RESULT_DB', '4'))
@@ -315,14 +333,27 @@ else:
     _redis_db_broker, _redis_db_result, _redis_db_cache = 0, 1, 2
     _redis_db_channels = 0
 
+
+def _build_redis_url(db: int) -> str:
+    """Build a redis:// URL, including requirepass when REDIS_PASSWORD is set."""
+    if _redis_password:
+        return (
+            f'redis://:{quote_plus(_redis_password)}'
+            f'@{_redis_host}:{_redis_port}/{db}'
+        )
+    return f'redis://{_redis_host}:{_redis_port}/{db}'
+
+
+_redis_url_cache = os.getenv('REDIS_URL', '').strip() or _build_redis_url(_redis_db_cache)
+_redis_url_broker = os.getenv('CELERY_BROKER_URL', '').strip() or _build_redis_url(_redis_db_broker)
+_redis_url_result = os.getenv('CELERY_RESULT_BACKEND', '').strip() or _build_redis_url(_redis_db_result)
+_redis_url_channels = os.getenv('REDIS_CHANNELS_URL', '').strip() or _build_redis_url(_redis_db_channels)
+
 # Cache (for django-ratelimit; Redis shared with Celery/Channels, different DB index)
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-        'LOCATION': os.getenv(
-            'REDIS_URL',
-            f'redis://{_redis_host}:{_redis_port}/{_redis_db_cache}',
-        ),
+        'LOCATION': _redis_url_cache,
         'OPTIONS': {},
     },
 }
@@ -340,6 +371,7 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ],
     'DEFAULT_RENDERER_CLASSES': tuple(_rest_renderers),
+    'EXCEPTION_HANDLER': 'main.exception_handlers.prisma_exception_handler',
 }
 
 
@@ -349,7 +381,7 @@ CHANNEL_LAYERS = {
         "CONFIG": {
             "hosts": [
                 {
-                    "address": f"redis://{_redis_host}:{_redis_port}/{_redis_db_channels}",
+                    "address": _redis_url_channels,
                     "socket_timeout": None,
                     "socket_connect_timeout": 10,
                     "retry_on_timeout": True,
@@ -403,14 +435,8 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 
-CELERY_BROKER_URL = os.getenv(
-    'CELERY_BROKER_URL',
-    f'redis://{_redis_host}:{_redis_port}/{_redis_db_broker}',
-)
-CELERY_RESULT_BACKEND = os.getenv(
-    'CELERY_RESULT_BACKEND',
-    f'redis://{_redis_host}:{_redis_port}/{_redis_db_result}',
-)
+CELERY_BROKER_URL = _redis_url_broker
+CELERY_RESULT_BACKEND = _redis_url_result
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -480,18 +506,22 @@ LOGGING = {
     'handlers': {
         'file': {
             'level': 'INFO',
-            'class': 'logging.FileHandler',
+            'class': 'logging.handlers.RotatingFileHandler',
             'filename': BASE_DIR / 'logs' / 'django.log',
+            'maxBytes': 20 * 1024 * 1024,
+            'backupCount': 5,
             'formatter': 'verbose',
         },
         'error_file': {
             'level': 'ERROR',
-            'class': 'logging.FileHandler',
+            'class': 'logging.handlers.RotatingFileHandler',
             'filename': BASE_DIR / 'logs' / 'django_error.log',
+            'maxBytes': 20 * 1024 * 1024,
+            'backupCount': 5,
             'formatter': 'verbose',
         },
         'console': {
-            'level': 'DEBUG',
+            'level': 'INFO',
             'class': 'logging.StreamHandler',
             'formatter': 'simple',
         },
@@ -506,14 +536,29 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        'django.request': {
+            'handlers': ['console', 'file', 'error_file'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'django.security': {
+            'handlers': ['console', 'file', 'error_file'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
         'main': {
             'handlers': ['console', 'file', 'error_file'],
-            'level': 'DEBUG',
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'main.observability': {
+            'handlers': ['console', 'file', 'error_file'],
+            'level': 'INFO',
             'propagate': False,
         },
         'main.views.booking': {
             'handlers': ['console', 'file', 'error_file'],
-            'level': 'DEBUG',
+            'level': 'INFO',
             'propagate': False,
         },
     },

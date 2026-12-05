@@ -18,29 +18,15 @@ from rest_framework.exceptions import ValidationError
 from ..serializer import CustomTokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView as BaseTokenRefreshView
 from django.utils.decorators import method_decorator
-from django.http import JsonResponse
 from django_ratelimit.decorators import ratelimit
 from main.models import User, Detailer
 from main.tasks import send_welcome_email
-from main.utils.ratelimit_helpers import rate_limit_json_response
 
 
-def _auth_rate_limit_block(request):
-    """
-    Return 429 JSON when login/onboard rate limit is exceeded.
-
-    Args:
-        request: Incoming HTTP request (unused; required by django-ratelimit).
-
-    Returns:
-        ``JsonResponse`` with status 429.
-    """
-    return JsonResponse({'detail': 'Too many requests. Try again later.'}, status=429)
-
-
-# Rate limit: 5 POST/min per IP — brute-force protection on credential login
+# Rate limit: 5 POST/min per IP — brute-force protection on credential login.
+# ``block=True`` raises Ratelimited; handler403 / DRF exception handler return JSON 429.
 @method_decorator(
-    ratelimit(key='ip', rate='5/m', method='POST', block=_auth_rate_limit_block),
+    ratelimit(key='ip', rate='5/m', method='POST', block=True),
     name='post',
 )
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -52,7 +38,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
 # Rate limit: 30 POST/min per IP — refresh tokens are less sensitive than passwords
 @method_decorator(
-    ratelimit(key="ip", rate="30/m", method="POST", block=rate_limit_json_response),
+    ratelimit(key="ip", rate="30/m", method="POST", block=True),
     name="post",
 )
 class TokenRefreshView(BaseTokenRefreshView):
@@ -63,7 +49,7 @@ class TokenRefreshView(BaseTokenRefreshView):
 
 # Rate limit: 5 POST/min per IP — registration abuse protection
 @method_decorator(
-    ratelimit(key='ip', rate='5/m', method='POST', block=_auth_rate_limit_block),
+    ratelimit(key='ip', rate='5/m', method='POST', block=True),
     name='post',
 )
 class AuthenticationView(APIView):

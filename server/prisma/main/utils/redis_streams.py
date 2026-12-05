@@ -8,6 +8,7 @@ import redis
 REDIS_HOST = os.environ.get("REDIS_HOST", "prisma_redis")
 REDIS_PORT = int(os.environ.get("REDIS_PORT", "6379"))
 REDIS_DB = int(os.environ.get("REDIS_DB", "0"))
+REDIS_PASSWORD = (os.environ.get("REDIS_PASSWORD") or "").strip() or None
 
 STREAM_JOB_EVENTS = "job_events"
 MAXLEN_DEFAULT = 10000
@@ -15,7 +16,7 @@ MAXLEN_DEFAULT = 10000
 
 def get_redis(decode_responses=True, socket_timeout=None):
     """
-    Return a Redis connection using environment host/port/db.
+    Return a Redis connection using environment host/port/db/password.
 
     Args:
         decode_responses: When True, stream field values are str.
@@ -26,6 +27,7 @@ def get_redis(decode_responses=True, socket_timeout=None):
         host=REDIS_HOST,
         port=REDIS_PORT,
         db=REDIS_DB,
+        password=REDIS_PASSWORD,
         decode_responses=decode_responses,
         socket_connect_timeout=5,
         socket_timeout=socket_timeout,

@@ -1,2 +1,10 @@
 prisma-*.json
 *-*.json
+*.sqlite3
+db.sqlite3
+logs/
+*.log
+__pycache__/
+*.py[cod]
+celerybeat-schedule
+celerybeat-schedule.*

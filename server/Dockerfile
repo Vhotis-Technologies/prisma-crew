@@ -7,9 +7,10 @@ ENV PYTHONHASHSEED=random
 
 WORKDIR /app
 
-# Install dependencies
-RUN apt-get update && apt-get install -y \
+# Install build deps + curl for optional host healthchecks
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the requirements file into the container

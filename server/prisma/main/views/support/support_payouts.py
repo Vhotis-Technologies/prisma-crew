@@ -28,6 +28,8 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from main.utils.uuid_helpers import parse_uuid
+
 from main.models import BankAccount, Detailer, Earning, PayoutHistory
 from main.utils.pii_encryption import mask_iban
 from main.views.support.support_permission_access import SupportPermissionAccess
@@ -209,9 +211,9 @@ class SupportPayoutsView(APIView):
 
     def _get_crew_payout_detail(self, request, **kwargs):
         """Return one payout row by ``payout_id`` query param."""
-        payout_id = (request.query_params.get("payout_id") or "").strip()
-        if not payout_id:
-            return Response({"error": "payout_id required"}, status=status.HTTP_400_BAD_REQUEST)
+        payout_id = parse_uuid(request.query_params.get("payout_id"))
+        if payout_id is None:
+            return Response({"error": "payout_id required", "code": "invalid_uuid"}, status=status.HTTP_400_BAD_REQUEST)
         try:
             payout = (
                 PayoutHistory.objects.select_related("detailer", "detailer__user")
@@ -225,12 +227,12 @@ class SupportPayoutsView(APIView):
     def _post_mark_payout_paid(self, request, **kwargs):
         """Mark an existing pending/processing payout completed after bank transfer."""
         data = request.data if hasattr(request.data, "get") else {}
-        payout_id = (data.get("payout_request_id") or data.get("payout_id") or "").strip()
+        payout_id = parse_uuid(data.get("payout_request_id") or data.get("payout_id"))
         payment_reference = (data.get("payment_reference") or "").strip()
         admin_notes = (data.get("admin_notes") or "").strip()
 
-        if not payout_id:
-            return Response({"error": "payout_request_id required"}, status=status.HTTP_400_BAD_REQUEST)
+        if payout_id is None:
+            return Response({"error": "payout_request_id required", "code": "invalid_uuid"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             payout = PayoutHistory.objects.select_related("detailer").get(pk=payout_id)
@@ -328,14 +330,15 @@ class SupportPayoutsView(APIView):
         always masked via :func:`main.utils.pii_encryption.mask_iban` — full IBAN is never
         returned in API responses.
         """
-        crew_id = (request.query_params.get("crew_member_id") or "").strip()
-        if not crew_id:
+        crew_id = parse_uuid(request.query_params.get("crew_member_id"))
+        if crew_id is None:
             return Response(
-                {"error": "crew member id required"}, status=status.HTTP_400_BAD_REQUEST
+                {"error": "crew member id required", "code": "invalid_uuid"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
         try:
             detailer = Detailer.objects.select_related("user").get(pk=crew_id)
-        except (Detailer.DoesNotExist, ValueError):
+        except Detailer.DoesNotExist:
             return Response({"error": "Crew member not found or invalid"}, status=status.HTTP_404_NOT_FOUND)
 
         in_flight_earning_ids = set(
@@ -432,20 +435,21 @@ class SupportPayoutsView(APIView):
         support records the transfer reference when marking the payout as paid.
         """
         data = request.data if hasattr(request.data, "get") else {}
-        crew_id = (data.get("crew_member_id") or "").strip()
+        crew_id = parse_uuid(data.get("crew_member_id"))
         admin_notes = (data.get("admin_notes") or "").strip()
         raw_earning_ids = data.get("earning_ids") or []
         if not isinstance(raw_earning_ids, list):
             raw_earning_ids = []
 
-        if not crew_id:
+        if crew_id is None:
             return Response(
-                {"error": "crew_member_id required"}, status=status.HTTP_400_BAD_REQUEST
+                {"error": "crew_member_id required", "code": "invalid_uuid"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
             detailer = Detailer.objects.select_related("user").get(pk=crew_id)
-        except (Detailer.DoesNotExist, ValueError):
+        except Detailer.DoesNotExist:
             return Response({"error": "Crew member not found"}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
@@ -492,21 +496,22 @@ class SupportPayoutsView(APIView):
         payout history visible in the crew app without leaving a duplicate pending row.
         """
         data = request.data if hasattr(request.data, "get") else {}
-        crew_id = (data.get("crew_member_id") or "").strip()
+        crew_id = parse_uuid(data.get("crew_member_id"))
         admin_notes = (data.get("admin_notes") or "").strip()
         payment_reference = (data.get("payment_reference") or "").strip()
         raw_earning_ids = data.get("earning_ids") or []
         if not isinstance(raw_earning_ids, list):
             raw_earning_ids = []
 
-        if not crew_id:
+        if crew_id is None:
             return Response(
-                {"error": "crew_member_id required"}, status=status.HTTP_400_BAD_REQUEST
+                {"error": "crew_member_id required", "code": "invalid_uuid"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
             detailer = Detailer.objects.select_related("user").get(pk=crew_id)
-        except (Detailer.DoesNotExist, ValueError):
+        except Detailer.DoesNotExist:
             return Response({"error": "Crew member not found"}, status=status.HTTP_404_NOT_FOUND)
 
         with transaction.atomic():
