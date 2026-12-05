@@ -49,3 +49,9 @@ redis/data/dump.rdb
 prisma_detailer/google-services.json
 prisma_detailer/eas.json
 prisma_detailer/prisma-client-f1fb0-firebase-adminsdk-fbsvc-7f6943df3f.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
