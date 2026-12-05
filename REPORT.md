@@ -65,6 +65,34 @@ Also works with `"amount": 1` (1 cent) while total is €80.
 - **Exploitable:** Yes (authenticated customer).
 - **Fix:** After financial validation, require `amount == expected_cents` (±2) for all charged paths; reject `amount < 0`; allow `amount == 0` only on intentional free/complimentary branches.
 
+#### C3. Payment status / refund / confirm endpoints are IDOR’d across customers
+
+- **Repo / file / line:** `prisma-client` `server/prisma/main/views/payment.py`
+  - `get_refund_status` ~2392–2393 (`BookedAppointment.objects.get(booking_reference=...)` — **no** `user=`)
+  - `check_payment_status` ~2566–2593 (same; returns amounts + Stripe PI ids)
+  - `confirm_payment_intent` ~2444–2447 (lookup by `payment_intent_id` only)
+- **What happens:** Any authenticated customer can read another user’s booking payment/refund state (and PI confirmation) by guessing/knowing `booking_reference` or `payment_intent_id`.
+- **Reproduce (verified locally):**
+
+```http
+POST /api/v1/payment/check_payment_status/
+Authorization: Bearer <customer2_jwt>
+{"booking_reference":"APTGOOD13C882"}   # owned by customer1
+→ 200 with booking_id, total_amount, stripe_payment_intent_id, payment rows
+
+POST /api/v1/payment/get_refund_status/
+Authorization: Bearer <customer2_jwt>
+{"booking_reference":"APTGOOD13C882"} → 200
+
+POST /api/v1/payment/confirm_payment_intent/
+Authorization: Bearer <customer2_jwt>
+{"payment_intent_id":"pi_stub_…"} → 200 confirmed + booking_reference
+```
+
+- **Impact:** Cross-account financial/PII disclosure; aids fraud and support social engineering.
+- **Exploitable:** Yes (any logged-in customer).
+- **Fix:** Scope all three queries to `request.user` (or 404); never return another user’s PI/booking metadata.
+
 #### C2. Server-built `detailer_booking_data` 500s on Decimal lat/lng (normal checkout path)
 
 - **Repo / file / line:** `prisma-client` `server/prisma/main/views/payment.py` `build_detailer_payload_from_booking_data` (~476–577) + `PendingBooking` JSONField save (~1683); models in `main/models/vehicle.py` ~569
@@ -121,12 +149,14 @@ X-Client-Internal-Key: <secret>
 - **Exploitable:** Depends on current trust of that key.
 - **Fix:** Rotate anything that trusted it; keep secrets out of git (report-only; not changed per instructions).
 
-#### H5. `docker-compose.yml` default Stripe publishable key looks live
+#### H5. Live Stripe publishable key defaults in client web build files
 
-- **Repo / file / line:** `prisma-client` `docker-compose.yml:31` (`VITE_STRIPE_PUBLISHABLE_KEY` default `k_live_51S0pCy…`)
-- **What happens:** Compose bakes a live-looking publishable key into `client_web` when env unset (prefix mangled/`pk_live`-like).
+- **Repo / file / line:**
+  - `prisma-client` `docker-compose.yml:31` — default `k_live_51S0pCy…` (mangled/`pk_live`-like)
+  - `prisma-client` `prisma_web/Dockerfile:9` — **`ARG VITE_STRIPE_PUBLISHABLE_KEY=pk_live_51S0pCy…`** (confirmed `pk_live_`)
+- **What happens:** Image/compose defaults bake a live publishable key when env unset.
 - **Impact:** Wrong-mode SPA builds; policy/compliance risk.
-- **Fix:** Default empty or `pk_test_…` only.
+- **Fix:** Default empty or `pk_test_…` only; require explicit env for live.
 
 #### H6. Incomplete client-supplied `detailer_booking_data` → paid booking refunded as “slot unavailable”
 
@@ -141,6 +171,23 @@ X-Client-Internal-Key: <secret>
 - **Repo:** crew needs migration `0013_…` (notification type + index renames); client `0115_…` (valet day indexes / venueearning).
 - **Impact:** Staging/prod schema can diverge from models after deploy.
 - **Fix:** Commit `makemigrations` output on each repo (out of scope for this PR — report only).
+
+#### H8. Crew `profile/get_user_profile` maps to a missing handler
+
+- **Repo / file / line:** `prisma-crew` `server/prisma/main/views/profile.py:32` maps `"get_user_profile": "_get_user_profile"` but **no** `def _get_user_profile` exists.
+- **What happens:** Calling the action raises `AttributeError` → typically HTTP 500.
+- **Reproduce:** Authenticated `GET/POST /api/v1/profile/get_user_profile/` as a detailer.
+- **Impact:** App crash / 500 for a documented profile action.
+- **Exploitable:** Production break for that client call path.
+- **Fix:** Implement `_get_user_profile` or remove the action map entry; add a unit test.
+
+#### H9. Support staff privileges are flat; bridge can spoof crew `sender_id`
+
+- **Repo / file / line:** `prisma-support` proxies under `main/views/*` (JWT `IsAuthenticated` only); bridge `crew_chat.py` ~363–389 (`sender_id` not tied to `thread.crew_user_id`); WS `crew_chat_consumer.py` ~50–51 (AccessToken without blacklist)
+- **What happens:** Any support JWT can cancel bookings / delete customers / mark payouts (no object-level or admin-only gates on most proxies). Bridge with a leaked internal key can post as arbitrary `sender_id`. WS accept may ignore blacklisted access tokens until expiry.
+- **Impact:** Insider abuse; key-leak impersonation; logout not immediately killing WS.
+- **Exploitable:** Yes for staff JWT / leaked bridge key.
+- **Fix:** Role gates on destructive actions; verify bridge `sender_id`; blacklist-check on WS connect.
 
 ---
 
@@ -188,6 +235,17 @@ X-Client-Internal-Key: <secret>
 #### L2. €0 checkout
 
 - **Not a bug** when discounts zero the total (intentional). Do not “fix” by rejecting amount 0 on complimentary paths — only reject negative / mismatched positive amounts (see C1).
+
+#### L3. Committed `prisma-client/data/database.sqlite`
+
+- **Repo / file:** `prisma-client/data/database.sqlite` (present in clone)
+- **Impact:** May contain leftover local data; prefer gitignore + purge history if sensitive.
+- **Fix:** Remove from tracking; keep out of releases.
+
+#### L4. Support password-reset validate returns `user_email`
+
+- **Repo / file / line:** `prisma-support` `main/views/password_reset.py` ~130–136
+- **Impact:** Token holder learns account email (often acceptable; still note for privacy review).
 
 ---
 
@@ -280,6 +338,9 @@ Deep harness JSON: `tests/e2e/results/deep_test_results.json`.
 - DST slot edges beyond timezone-aware parsing  
 - High concurrency double-booking races (valet double-open → 409 observed)  
 - Mobile Expo apps UI  
+- Full support proxy matrix / WS blacklist matrix (mapped; spot-checked)
+
+Surface maps from exploration agents informed follow-up probes: [Map client API surface](bc-662ac887-2e3a-57b7-8d42-2f4939ad29dd), [Map crew API surface](bc-074480d0-96dc-56da-9cdf-38e6e3b7e8b9), [Map support API surface](bc-b572d88a-92ae-5d15-ae40-7871fc1076cd).
 
 ---
 
