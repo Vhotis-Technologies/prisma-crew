@@ -1,0 +1,15 @@
+Creating test database for alias 'default'...
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/agent/repos/prisma-client/server/prisma/static' in the STATICFILES_DIRS setting does not exist.
+
+System check identified 1 issue (0 silenced).
+...WARNING Bad Request: /api/v1/payment/create_payment_sheet/
+...............................
+----------------------------------------------------------------------
+Ran 34 tests in 0.228s
+
+OK
+Destroying test database for alias 'default'...
+Found 34 test(s).
