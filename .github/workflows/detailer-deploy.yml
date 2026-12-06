@@ -21,6 +21,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Need parents for HEAD^1 fallback; fetch before-SHA explicitly when needed.
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -40,10 +43,30 @@ jobs:
 
       - name: Check for mobile app changes
         id: check-changes
+        working-directory: ${{ github.workspace }}
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if git diff --name-only HEAD~1 HEAD | grep -E '^prisma_detailer/' > /dev/null; then
+          set -euo pipefail
+          ZERO="0000000000000000000000000000000000000000"
+
+          # Prefer the push's previous tip (covers multi-commit pushes and merge nets).
+          # Fall back to first parent of HEAD so merge commits still see the PR diff.
+          if [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != "$ZERO" ]; then
+            BASE_SHA="$BEFORE_SHA"
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --depth=1 origin "$BASE_SHA"
+            fi
+          else
+            BASE_SHA="$(git rev-parse 'HEAD^1')"
+          fi
+
+          echo "Diffing mobile changes: ${BASE_SHA}..HEAD"
+          CHANGED="$(git diff --name-only "$BASE_SHA" HEAD)"
+
+          if printf '%s\n' "$CHANGED" | grep -E '^prisma_detailer/' > /dev/null; then
             echo "has_mobile_changes=true" >> "$GITHUB_OUTPUT"
-            if git diff --name-only HEAD~1 HEAD | grep -E '^prisma_detailer/(package\.json|app\.json|eas\.json|app\.config\.js|app\.config\.ts|android/|ios/)' > /dev/null; then
+            if printf '%s\n' "$CHANGED" | grep -E '^prisma_detailer/(package\.json|app\.json|eas\.json|app\.config\.js|app\.config\.ts|android/|ios/)' > /dev/null; then
               echo "needs_native_build=true" >> "$GITHUB_OUTPUT"
             else
               echo "needs_native_build=false" >> "$GITHUB_OUTPUT"
