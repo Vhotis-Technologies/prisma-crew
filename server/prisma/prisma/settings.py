@@ -462,7 +462,8 @@ WHITENOISE_USE_FINDERS = DEBUG
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Email Configuration (for development)
+# Legacy SMTP settings. Transactional mail is sent through Microsoft Graph
+# (main.util.graph_mail), not this backend.
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 EMAIL_HOST = os.getenv('EMAIL_HOST')
 EMAIL_PORT = 587
@@ -471,6 +472,15 @@ EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD')
 EMAIL_USE_TLS = True
 EMAIL_USE_SSL = False
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL')
+
+# Microsoft Graph transactional mail (see main.util.graph_mail).
+# GRAPH_USER is the real mailbox in POST /users/{GRAPH_USER}/sendMail.
+# GRAPH_FROM_* is the visible From alias (tenant send-from-alias must be on).
+# Client id, secret, and tenant id stay in the environment; graph_mail reads them directly.
+GRAPH_USER = os.getenv('GRAPH_USER')
+GRAPH_FROM_EMAIL = os.getenv('GRAPH_FROM_EMAIL', 'noreply@prismavalet.com')
+GRAPH_FROM_NAME = os.getenv('GRAPH_FROM_NAME', 'Prisma Car Care')
+GRAPH_REPLY_TO = os.getenv('GRAPH_REPLY_TO', 'support@prismavalet.com')
 
 ASGI_APPLICATION = "prisma.asgi.application"
 
