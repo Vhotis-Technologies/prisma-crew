@@ -117,7 +117,12 @@ SIMPLE_JWT = {
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+# Legacy SMTP from-address. Transactional mail uses the Graph identity below.
 DEFAULT_FROM_EMAIL = "test@prismavalet.com"
+GRAPH_USER = "support@prismavalet.com"
+GRAPH_FROM_EMAIL = "noreply@prismavalet.com"
+GRAPH_FROM_NAME = "Prisma Car Care"
+GRAPH_REPLY_TO = "support@prismavalet.com"
 
 # Celery: run tasks inline; no broker needed.
 CELERY_TASK_ALWAYS_EAGER = True
