@@ -4,7 +4,6 @@ Celery tasks for the detailer service.
 Covers transactional email (Microsoft Graph), Redis stream events to the client app,
 in-app notifications, WebSocket status updates, Expo push, and scheduled reminders.
 """
-from django.core.mail import send_mail
 from celery import shared_task
 from django.conf import settings
 from django.template.loader import render_to_string
