@@ -1,0 +1,593 @@
+{
+  "started_at": "2026-12-05T21:50:48.962804+00:00",
+  "finished_at": "2026-12-05T21:50:57.005150+00:00",
+  "meta": {
+    "client": "http://127.0.0.1:8000",
+    "crew": "http://127.0.0.1:8001",
+    "support": "http://127.0.0.1:8002",
+    "stripe_stub": "1",
+    "note": "Local deep test; no production hosts or live keys used.",
+    "seed": {
+      "crew": {
+        "detailer_id": "e624375c-20b1-45b4-bdec-40fb6b06c9ef",
+        "detailer_email": "detailer1@deepest.test",
+        "detailer2_id": "5520d4ac-67e3-4433-a632-2fb680e4d8d7",
+        "detailer2_email": "detailer2@deepest.test",
+        "service_name": "Prisma Quick Sparkle",
+        "service_id": "9588c194-83bb-419b-8548-a879a5f4c71f"
+      },
+      "client": {
+        "customer_email": "customer1@deepest.test",
+        "customer2_email": "customer2@deepest.test",
+        "service_id": "048eaedc-360e-4ff5-a22a-573db36cf92e",
+        "service_name": "Prisma Quick Sparkle",
+        "valet_id": "428efb47-d80a-433d-9640-3cebab72574e",
+        "address_id": "760a5651-ac13-4fb5-83aa-af19acc78dc0",
+        "vehicle_id": "cf6a3ccb-87a1-4b2a-9dc4-ee26b8e44245",
+        "lat": 53.3498,
+        "lng": -6.2603,
+        "price": 80.0
+      },
+      "support": {
+        "support_email": "support1@deepest.test"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "health_client",
+      "ok": false,
+      "detail": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <title>Page not found at /health</title>\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">",
+      "status_code": 404,
+      "body": null
+    },
+    {
+      "name": "health_crew",
+      "ok": false,
+      "detail": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <title>Page not found at /health</title>\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">",
+      "status_code": 404,
+      "body": null
+    },
+    {
+      "name": "health_support",
+      "ok": true,
+      "detail": "ok",
+      "status_code": 200,
+      "body": null
+    },
+    {
+      "name": "crew_rejects_bad_client_key",
+      "ok": true,
+      "detail": "",
+      "status_code": 403,
+      "body": {
+        "detail": "Client internal permission denied."
+      }
+    },
+    {
+      "name": "crew_places_status",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "configured": false
+      }
+    },
+    {
+      "name": "client_rejects_bad_support_key",
+      "ok": true,
+      "detail": "",
+      "status_code": 401,
+      "body": {
+        "detail": "Authentication credentials were not provided."
+      }
+    },
+    {
+      "name": "client_accepts_support_key_list_bookings",
+      "ok": false,
+      "detail": "",
+      "status_code": 400,
+      "body": {
+        "error": "Invalid action"
+      }
+    },
+    {
+      "name": "support_login",
+      "ok": true,
+      "detail": "ok",
+      "status_code": null,
+      "body": null
+    },
+    {
+      "name": "customer_jwt_rejected_or_useless_on_crew",
+      "ok": true,
+      "detail": "",
+      "status_code": 401,
+      "body": {
+        "detail": "Given token not valid for any token type",
+        "code": "token_not_valid",
+        "messages": [
+          {
+            "token_class": "AccessToken",
+            "token_type": "access",
+            "message": "Token is invalid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "detailer_jwt_rejected_on_client_payment",
+      "ok": true,
+      "detail": "",
+      "status_code": 401,
+      "body": {
+        "detail": "Given token not valid for any token type",
+        "code": "token_not_valid",
+        "messages": [
+          {
+            "token_class": "AccessToken",
+            "token_type": "access",
+            "message": "Token is invalid"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quote_vat_and_travel",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "issued_at": "2026-12-05T21:50:53.448141+00:00",
+        "quick_sparkle": {
+          "is_quick_sparkle": true,
+          "eligible_loyalty": false,
+          "remaining_loyalty": 0,
+          "total_monthly_limit": 0,
+          "resets_in_days": 30,
+          "eligible_partner": false,
+          "eligible_subscription": false,
+          "remaining_subscription": 0,
+          "max_subscription": 0,
+          "period_start": null,
+          "period_end": null,
+          "period_label": "",
+          "partner_free_wash": false,
+          "plan_vehicle_category": null,
+          "covers_vehicle": false
+        },
+        "payable_full": {
+          "subtotal": 79.3,
+          "vat": 10.7,
+          "total": 90.0,
+          "travel_surcharge": 10.0
+        },
+        "payable_if_complimentary": {
+          "loyalty": null,
+          "partner": null,
+          "subscription": null
+        },
+        "pricing_lines_full": {
+          "sticker_total_inc_vat": 90.0,
+          "loyalty_discount_inc_vat": 0.0,
+          "promotion_discount_inc_vat": 0.0,
+          "partner_referral_discount_inc_vat": 0.0,
+          "subscription_discount_inc_vat": 0.0,
+          "subscription_discount_percent": 0.0,
+          "travel_surcharge_inc_vat": 10.0,
+          "suv_surcharge_inc_vat": 0.0,
+          "express_fee_inc_vat": 0.0
+        },
+        "pricing_lines_if_complimentary": {
+          "loyalty": null,
+          "partner": null,
+          "subscription": null
+        },
+        "partner_booking_offer": null,
+        "vat_rate_percent": 13.5,
+        "travel_surcharge_eur": 10.0,
+        "express_fee_eur": 30.0,
+        "subscription_coverage": {
+          "plan_vehicle_category": null,
+          "covers_vehicle": false,
+          "message": null
+        },
+        "travel_surcharge": 10.0,
+        "suv_surcharge_percent": 15.0
+      }
+    },
+    {
+      "name": "quote_no_travel_near_spire",
+      "ok": false,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "issued_at": "2026-12-05T21:50:53.470795+00:00",
+        "quick_sparkle": {
+          "is_quick_sparkle": true,
+          "eligible_loyalty": false,
+          "remaining_loyalty": 0,
+          "total_monthly_limit": 0,
+          "resets_in_days": 30,
+          "eligible_partner": false,
+          "eligible_subscription": false,
+          "remaining_subscription": 0,
+          "max_subscription": 0,
+          "period_start": null,
+          "period_end": null,
+          "period_label": "",
+          "partner_free_wash": false,
+          "plan_vehicle_category": null,
+          "covers_vehicle": false
+        },
+        "payable_full": {
+          "subtotal": 70.48,
+          "vat": 9.52,
+          "total": 80.0
+        },
+        "payable_if_complimentary": {
+          "loyalty": null,
+          "partner": null,
+          "subscription": null
+        },
+        "pricing_lines_full": {
+          "sticker_total_inc_vat": 80.0,
+          "loyalty_discount_inc_vat": 0.0,
+          "promotion_discount_inc_vat": 0.0,
+          "partner_referral_discount_inc_vat": 0.0,
+          "subscription_discount_inc_vat": 0.0,
+          "subscription_discount_percent": 0.0,
+          "travel_surcharge_inc_vat": 0.0,
+          "suv_surcharge_inc_vat": 0.0,
+          "express_fee_inc_vat": 0.0
+        },
+        "pricing_lines_if_complimentary": {
+          "loyalty": null,
+          "partner": null,
+          "subscription": null
+        },
+        "partner_booking_offer": null,
+        "vat_rate_percent": 13.5,
+        "travel_surcharge_eur": 10.0,
+        "express_fee_eur": 30.0,
+        "subscription_coverage": {
+          "plan_vehicle_category": null,
+          "covers_vehicle": false,
+          "message": null
+        },
+        "travel_surcharge": 0.0,
+        "suv_surcharge_percent": 15.0
+      }
+    },
+    {
+      "name": "payment_rejects_negative_amount",
+      "ok": false,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "paymentIntent": "pi_stub_97219d9f7fa0426dbfc4c6fb_secret_stub",
+        "paymentIntentId": "pi_stub_97219d9f7fa0426dbfc4c6fb",
+        "ephemeralKey": "ephkey_stub_4450cc23109f46b99fb9ebf9_secret",
+        "customer": "cus_stub_97eb0eef094f46fa925bbe07",
+        "booking_reference": "APTDEEP713E5278"
+      }
+    },
+    {
+      "name": "create_payment_sheet",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "paymentIntent": "pi_stub_81b7d1cd077b49ba910ebfdc_secret_stub",
+        "paymentIntentId": "pi_stub_81b7d1cd077b49ba910ebfdc",
+        "ephemeralKey": "ephkey_stub_2df9ca958d9842cc85ec0898_secret",
+        "customer": "cus_stub_97eb0eef094f46fa925bbe07",
+        "booking_reference": "APTDEEPAB5DFC40"
+      }
+    },
+    {
+      "name": "webhook_rejects_missing_signature",
+      "ok": true,
+      "detail": "",
+      "status_code": 400,
+      "body": {
+        "error": "Webhook secret or signature missing"
+      }
+    },
+    {
+      "name": "webhook_bad_signature_behaviour",
+      "ok": true,
+      "detail": "observed",
+      "status_code": 400,
+      "body": {
+        "error": "No booking reference in metadata"
+      }
+    },
+    {
+      "name": "webhook_payment_intent_succeeded",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "status": "booking created successfully"
+      }
+    },
+    {
+      "name": "webhook_idempotent_replay",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "status": "booking created successfully"
+      }
+    },
+    {
+      "name": "crew_job_after_webhook",
+      "ok": false,
+      "detail": "APTDEEPAB5DFC40",
+      "status_code": 400,
+      "body": {
+        "error": "Invalid action"
+      }
+    },
+    {
+      "name": "valet_block_malformed_detailer_id",
+      "ok": false,
+      "detail": "",
+      "status_code": 500,
+      "body": {
+        "_text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">\n  <title>ValidationError\n          at /api/v1/valet-blocks/open_block/</title>\n  <style>\n    html * { padding:0; margin:0; }\n    body * { padding:10px 20px; }\n    body * * { padding:0; }\n    body { font-family: sans-serif; background-color:#fff; color:#000; }\n    body > :where(header, main, footer) { border-bottom:1px solid #ddd; }\n    h1 {"
+      }
+    },
+    {
+      "name": "valet_block_open_ok",
+      "ok": true,
+      "detail": "",
+      "status_code": 201,
+      "body": {
+        "data": {
+          "blockId": "81b4b327-2a6f-49d6-9a49-5799ac0d541f"
+        }
+      }
+    },
+    {
+      "name": "valet_block_double_open_conflict",
+      "ok": true,
+      "detail": "",
+      "status_code": 409,
+      "body": {
+        "error": "This valet day already has an active block."
+      }
+    },
+    {
+      "name": "idor_probe_/api/v1/events/get_booking/?booking_reference=APTDEEPAB5DFC40",
+      "ok": true,
+      "detail": "endpoint denied or missing",
+      "status_code": 400,
+      "body": null
+    },
+    {
+      "name": "idor_probe_/api/v1/events/booking_detail/",
+      "ok": true,
+      "detail": "endpoint denied or missing",
+      "status_code": 400,
+      "body": null
+    },
+    {
+      "name": "idor_probe_/api/v1/dashboard/get_booking/",
+      "ok": true,
+      "detail": "endpoint denied or missing",
+      "status_code": 405,
+      "body": null
+    },
+    {
+      "name": "places_autocomplete_without_key",
+      "ok": true,
+      "detail": "",
+      "status_code": 503,
+      "body": {
+        "error": "Address search is not configured.",
+        "code": "places_unavailable"
+      }
+    },
+    {
+      "name": "crew_login_rate_limit",
+      "ok": false,
+      "detail": "fired 8 bad logins",
+      "status_code": null,
+      "body": null
+    },
+    {
+      "name": "huge_payload_handled",
+      "ok": true,
+      "detail": "{\"error\":\"Could not validate pricing: Invalid service_type in booking_data\"}",
+      "status_code": 400,
+      "body": null
+    },
+    {
+      "name": "cors_rejects_evil_origin",
+      "ok": true,
+      "detail": "ACAO=",
+      "status_code": 200,
+      "body": null
+    },
+    {
+      "name": "debug_traceback_leak",
+      "ok": false,
+      "detail": "",
+      "status_code": 500,
+      "body": null
+    },
+    {
+      "name": "support_crew_chat_list",
+      "ok": true,
+      "detail": "",
+      "status_code": 200,
+      "body": {
+        "data": {
+          "threads": []
+        }
+      }
+    },
+    {
+      "name": "crew_chat_bridge_requires_key",
+      "ok": false,
+      "detail": "",
+      "status_code": 500,
+      "body": {
+        "_text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">\n  <title>AssertionError\n          at /api/v1/crew-chat-bridge/notify/</title>\n  <style>\n    html * { padding:0; margin:0; }\n    body * { padding:10px 20px; }\n    body * * { padding:0; }\n    body { font-family: sans-serif; background-color:#fff; color:#000; }\n    body > :where(header, main, footer) { border-bottom:1px solid #ddd; }\n    h1 { "
+      }
+    },
+    {
+      "name": "zero_amount_policy_documented",
+      "ok": true,
+      "detail": "\u20ac0 checkout is intentional when discounts zero the total; not flagged.",
+      "status_code": null,
+      "body": null
+    }
+  ],
+  "findings": [
+    {
+      "severity": "Medium",
+      "title": "Missing /health endpoint on client",
+      "repo": "prisma-client",
+      "file": "server/prisma/prisma/urls.py",
+      "line": "urlpatterns",
+      "what": "docker-compose healthchecks call /health but the route does not exist (404).",
+      "reproduce": "GET http://127.0.0.1:8000/health \u2192 404",
+      "impact": "Orchestrators mark healthy containers unhealthy; deploy flaps.",
+      "exploitable": "Production break / ops reliability",
+      "fix": "Add a plain-text health view like support's prisma.urls.health.",
+      "evidence": {
+        "status": 404
+      }
+    },
+    {
+      "severity": "Medium",
+      "title": "Missing /health endpoint on crew",
+      "repo": "prisma-crew",
+      "file": "server/prisma/prisma/urls.py",
+      "line": "urlpatterns",
+      "what": "docker-compose healthchecks call /health but the route does not exist (404).",
+      "reproduce": "GET http://127.0.0.1:8001/health \u2192 404",
+      "impact": "Orchestrators mark healthy containers unhealthy; deploy flaps.",
+      "exploitable": "Production break / ops reliability",
+      "fix": "Add a plain-text health view like support's prisma.urls.health.",
+      "evidence": {
+        "status": 404
+      }
+    },
+    {
+      "severity": "Critical",
+      "title": "Negative payment amount accepted",
+      "repo": "prisma-client",
+      "file": "server/prisma/main/views/payment.py",
+      "line": "create_payment_sheet",
+      "what": "create_payment_sheet accepted amount=-100",
+      "reproduce": "POST /api/v1/payment/create_payment_sheet/ amount=-100 \u2192 200",
+      "impact": "Could create negative PaymentIntents / money-out paths",
+      "exploitable": "Exploitable",
+      "fix": "Reject amount <= 0 except intentional zero-total discount path.",
+      "evidence": {
+        "paymentIntent": "pi_stub_97219d9f7fa0426dbfc4c6fb_secret_stub",
+        "paymentIntentId": "pi_stub_97219d9f7fa0426dbfc4c6fb",
+        "ephemeralKey": "ephkey_stub_4450cc23109f46b99fb9ebf9_secret",
+        "customer": "cus_stub_97eb0eef094f46fa925bbe07",
+        "booking_reference": "APTDEEP713E5278"
+      }
+    },
+    {
+      "severity": "High",
+      "title": "Valet-block open_block returns 500 on malformed detailer_id",
+      "repo": "prisma-crew",
+      "file": "server/prisma/main/views/valet_block.py",
+      "line": "61",
+      "what": "Passing detailer_id='not-a-uuid' causes unhandled ValidationError/ValueError \u2192 HTTP 500.",
+      "reproduce": "POST /api/v1/valet-blocks/open_block/ with X-Client-Internal-Key and JSON {\"action\":\"open_block\",\"valet_day_id\":\"<uuid>\",\"detailer_id\":\"not-a-uuid\",\"starts_at\":\"2030-07-01T09:00:00+01:00\",\"ends_at\":\"2030-07-01T17:00:00+01:00\"}",
+      "impact": "Client/support can crash crew API; noisy errors; possible DoS via malformed IDs.",
+      "exploitable": "Exploitable DoS / prod break for any caller with internal key (or if key leaks)",
+      "fix": "Validate UUID before ORM filter; return 400 on invalid detailer_id.",
+      "evidence": {
+        "status": 500,
+        "body": {
+          "_text": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">\n  <title>ValidationError\n          at /api/v1/valet-blocks/open_block/</title>\n  <style>\n    html * { padding:0; margin:0; }\n    body * { padding:10px 20px; }\n    body * * { padding:0; }\n    body { font-family: sans-serif; background-color:#fff; color:#000; }\n    body > :where(header, main, footer) { border-bottom:1px solid #ddd; }\n    h1 {"
+        }
+      }
+    },
+    {
+      "severity": "Medium",
+      "title": "Crew login rate limit (5/m) not observed",
+      "repo": "prisma-crew",
+      "file": "server/prisma/main/views/authentication.py",
+      "line": "43",
+      "what": "8 rapid failed logins did not return HTTP 429.",
+      "reproduce": "POST /api/v1/authentication/login/ 8 times with bad credentials",
+      "impact": "Brute-force / credential stuffing easier",
+      "exploitable": "Exploitable (weak throttling)",
+      "fix": "Confirm RATELIMIT_USE_CACHE Redis works; ensure decorator applied to ASGI path.",
+      "evidence": null
+    },
+    {
+      "severity": "High",
+      "title": "DEBUG traceback / path leak in HTTP error response",
+      "repo": "prisma-crew",
+      "file": "server/prisma/prisma/settings.py",
+      "line": "DEBUG",
+      "what": "500 response body includes traceback or local filesystem paths.",
+      "reproduce": "POST valet-blocks/open_block with detailer_id='%%%'",
+      "impact": "Information disclosure aids attackers",
+      "exploitable": "Exploitable info leak",
+      "fix": "DEBUG=False in deployed envs; custom 500 JSON handler.",
+      "evidence": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">\n  <meta name=\"robots\" content=\"NONE,NOARCHIVE\">\n  <title>ValidationError\n          at /api/v1/valet-blocks/open_block/</title>\n  <style>\n    html * { padding:0; margin:0; }\n    body * { padding:10px 20px; }\n    body * * { padding:0; }\n    body { font-family: sans-serif; background-color:#fff; color:#000; }\n    body > :where(header, main, footer) { border-bottom:1px solid #ddd; }\n    h1 {"
+    },
+    {
+      "severity": "High",
+      "title": "Committed RSA private key in prisma-client/data/keys.json",
+      "repo": "prisma-client",
+      "file": "data/keys.json",
+      "line": "1",
+      "what": "Repository contains a BEGIN RSA PRIVATE KEY blob (owner chose to leave it).",
+      "reproduce": "Open data/keys.json in prisma-client",
+      "impact": "If this key is/was used for signing or TLS, possession enables forgery/impersonation.",
+      "exploitable": "Depends on whether key is still trusted anywhere",
+      "fix": "Rotate/replace any system that trusted this key; prefer secret manager; keep out of git.",
+      "evidence": null
+    },
+    {
+      "severity": "High",
+      "title": "docker-compose.yml defaults VITE_STRIPE_PUBLISHABLE_KEY to a live-looking key",
+      "repo": "prisma-client",
+      "file": "docker-compose.yml",
+      "line": "31",
+      "what": "Default build arg embeds k_live_51S0pCy\u2026 (looks like truncated pk_live_).",
+      "reproduce": "Inspect docker-compose.yml client_web build.args.VITE_STRIPE_PUBLISHABLE_KEY",
+      "impact": "SPA may ship with live publishable key; confuse test/live mode; policy violation risk.",
+      "exploitable": "Misconfig risk (publishable keys are public but live mode is wrong for local)",
+      "fix": "Default to empty or pk_test_\u2026; require env override for live.",
+      "evidence": null
+    },
+    {
+      "severity": "Low",
+      "title": "Firebase google-services.json API keys committed",
+      "repo": "prisma-crew / prisma-support",
+      "file": "prisma_detailer/google-services.json ; support-app/google-services.json",
+      "line": "AIza\u2026",
+      "what": "Google API key prefixes present in mobile app config (common for Firebase clients).",
+      "reproduce": "Open google-services.json",
+      "impact": "Usually restricted by package name; still worth API-key restrictions in GCP.",
+      "exploitable": "Limited if properly restricted",
+      "fix": "Restrict keys by app/bundle and APIs in Google Cloud Console.",
+      "evidence": null
+    }
+  ],
+  "summary": {
+    "cases_ok": 23,
+    "cases_fail": 10,
+    "findings_by_severity": {
+      "Critical": 1,
+      "High": 4,
+      "Medium": 3,
+      "Low": 1
+    }
+  }
+}

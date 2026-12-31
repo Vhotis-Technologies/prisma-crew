@@ -1,0 +1,15 @@
+Creating test database for alias 'default'...
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/agent/repos/prisma-crew/server/prisma/static' in the STATICFILES_DIRS setting does not exist.
+
+System check identified 1 issue (0 silenced).
+..........................
+----------------------------------------------------------------------
+Ran 26 tests in 6.686s
+
+OK
+Destroying test database for alias 'default'...
+Found 26 test(s).
+EXIT:0
