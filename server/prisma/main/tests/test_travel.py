@@ -1,19 +1,24 @@
 """Drive-time gap calculation, fallbacks, cache, and both-sides slot checks."""
 from datetime import datetime, time, timedelta
 from unittest.mock import patch
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIRequestFactory
 
+from main.models import ValetDayBlock
 from main.tests.helpers import (
     SPIRE_AREA_LAT,
     SPIRE_AREA_LNG,
     future_appointment,
     make_detailer,
     make_job,
+    make_service_type,
 )
+from main.views.booking import BookingView
 from main.utils.travel import (
     apply_gap_policy,
     detailer_can_take_slot,
@@ -230,6 +235,19 @@ class SlotFitTests(TestCase):
         )
         self.assertTrue(ok)
 
+    def test_valet_first_car_skips_home_drive(self):
+        # The valet block already includes the opening drive.
+        ok = detailer_can_take_slot(
+            self.detailer,
+            self.day,
+            time(9, 0),
+            time(9, 30),
+            SPIRE_AREA_LAT,
+            SPIRE_AREA_LNG,
+            measure_from_home=False,
+        )
+        self.assertTrue(ok)
+
     def test_express_second_detailer_job_blocks_slot(self):
         other = make_detailer()
         job = make_job(
@@ -248,3 +266,71 @@ class SlotFitTests(TestCase):
             SPIRE_AREA_LNG,
         )
         self.assertFalse(blocked)
+
+
+class ValetBookingGapTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.factory = APIRequestFactory()
+        self.view = BookingView.as_view()
+        self.detailer = make_detailer(
+            home_latitude=SPIRE_AREA_LAT + 0.02,
+            home_longitude=SPIRE_AREA_LNG,
+        )
+        self.service = make_service_type(duration=30)
+        self.day = timezone.localdate() + timedelta(days=4)
+        self.valet_day_id = uuid4()
+        start = timezone.make_aware(datetime.combine(self.day, time(9, 0)), ZoneInfo("Europe/London"))
+        ValetDayBlock.objects.create(
+            valet_day_id=self.valet_day_id,
+            detailer=self.detailer,
+            starts_at=start,
+            ends_at=start + timedelta(hours=8),
+        )
+
+    def _create_valet(self, start_time, reference):
+        request = self.factory.post(
+            "/api/v1/booking/create_booking/",
+            {
+                "direct_assign": True,
+                "detailer_id": str(self.detailer.id),
+                "valet_day_id": str(self.valet_day_id),
+                "booking_reference": reference,
+                "service_type": self.service.name,
+                "booking_date": self.day.isoformat(),
+                "start_time": start_time,
+                "duration": 30,
+                "latitude": SPIRE_AREA_LAT,
+                "longitude": SPIRE_AREA_LNG,
+                "address": "Valet venue",
+                "city": "Dublin",
+                "country": "Ireland",
+            },
+            format="json",
+            HTTP_X_CLIENT_INTERNAL_KEY="test-client-secret",
+        )
+        with patch("main.views.booking.send_booking_confirmation_email.delay"), patch(
+            "main.views.booking.create_notification.delay"
+        ), patch("main.views.booking.publish_job_acceptance.delay"):
+            return self.view(request, action="create_booking")
+
+    def test_consecutive_valet_cars_keep_zero_gap(self):
+        first = self._create_valet("10:00:00", "VALET-CAR-1")
+        self.assertEqual(first.status_code, 201)
+        second = self._create_valet("10:30:00", "VALET-CAR-2")
+        self.assertEqual(second.status_code, 201)
+
+    def test_valet_car_respects_drive_from_home_job(self):
+        make_job(
+            self.detailer,
+            appointment_date=future_appointment(days=4, hour=10),
+            appointment_time=time(10, 0),
+            duration=60,
+            latitude=FAR[0],
+            longitude=FAR[1],
+        )
+        # Home job ends 11:00. No Routes key, so the gap is the haversine estimate.
+        too_soon = self._create_valet("11:15:00", "VALET-TOO-SOON")
+        self.assertEqual(too_soon.status_code, 400)
+        fits = self._create_valet("12:00:00", "VALET-AFTER-DRIVE")
+        self.assertEqual(fits.status_code, 201)

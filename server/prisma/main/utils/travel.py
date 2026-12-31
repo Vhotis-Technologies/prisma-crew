@@ -533,12 +533,17 @@ def detailer_can_take_slot(
     jobs=None,
     valet_ranges=None,
     unavail_windows=None,
+    measure_from_home=True,
 ) -> bool:
     """
     True when this detailer can drive in, do the job, and still reach the next one.
 
     Checks both sides of the candidate: previous location (previous job, or home
     for the first job) and the next job that day if any.
+
+    ``measure_from_home`` is false for valet cars: the valet block already
+    includes the opening drive, so the first car of the day is not remeasured
+    from the home pin.
     """
     if isinstance(on_date, datetime):
         on_date = on_date.date()
@@ -572,6 +577,8 @@ def detailer_can_take_slot(
             )
         if slot_start_min < depart_min + inbound_buf:
             return False
+    elif not measure_from_home:
+        inbound_buf = 0
     else:
         # First job of the day starts from the stored home base only.
         # Detailer.latitude/longitude stay as live GPS from login and are not used here.

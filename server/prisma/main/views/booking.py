@@ -16,7 +16,6 @@ from main.models import Detailer, ServiceType, Job, Availability
 from main.utils.detailer_matcher import find_detailers_for_location
 from main.utils.travel import (
     detailer_can_take_slot,
-    fallback_gap_minutes,
     jobs_for_detailer,
     prefetch_detailer_day,
     representative_bulk_gap,
@@ -128,7 +127,6 @@ class BookingView(APIView):
         from zoneinfo import ZoneInfo
 
         from main.models import ValetDayBlock
-        from main.utils.valet_blocks import job_occupied_minutes
 
         detailer_raw = data.get("detailer_id")
         valet_day_id = str(data.get("valet_day_id") or "").strip()
@@ -174,19 +172,23 @@ class BookingView(APIView):
         end_clock = datetime.combine(appointment_date, appointment_end)
         if slot_clock < local_start.replace(tzinfo=None) or end_clock > local_end.replace(tzinfo=None):
             return Response({"success": False, "error": "That slot is outside the valet window."}, status=400)
-        others = Job.objects.filter(
-            primary_detailer=detailer,
-            appointment_date__date=appointment_date,
-            status__in=["pending", "accepted", "in_progress"],
-        )
-        slot_start_min = appointment_time.hour * 60 + appointment_time.minute
-        home_gap = fallback_gap_minutes()
-        for other in others:
-            other_start, other_end = job_occupied_minutes(
-                other, travel_buffer=0 if other.valet_day_id else home_gap
-            )
-            if slot_start_min < other_end and end_minutes > other_start:
-                return Response({"success": False, "error": "That slot was just taken."}, status=400)
+        customer_lat = data.get("latitude")
+        customer_lng = data.get("longitude")
+        day_jobs = jobs_for_detailer(detailer, appointment_date)
+        prefetch_detailer_day(detailer, appointment_date, (customer_lat, customer_lng), day_jobs)
+        # Valet cars sit inside the locked block, so do not treat that block as a clash.
+        # Drive time still applies against home jobs, using this car's pin.
+        if not detailer_can_take_slot(
+            detailer,
+            appointment_date,
+            appointment_time,
+            appointment_end,
+            customer_lat,
+            customer_lng,
+            jobs=day_jobs,
+            measure_from_home=False,
+        ):
+            return Response({"success": False, "error": "That slot was just taken."}, status=400)
         when = datetime.combine(appointment_date, appointment_time, tzinfo=ZoneInfo("Europe/London"))
         if when <= timezone.now():
             return Response({"success": False, "error": "This appointment time has already passed."}, status=400)

@@ -395,6 +395,7 @@ class AvailabilityView(APIView):
             # Bulk booking branch: reject same-day bulk if not enough minutes left until 21:00
             business_end = time(21, 0)
             today = timezone.now().date()
+            same_day_minutes_left = None
             if target_date == today:
                 now_param = data.get('now')
                 if now_param:
@@ -410,11 +411,9 @@ class AvailabilityView(APIView):
                     now_dt = timezone.now()
                     now_minutes = now_dt.hour * 60 + now_dt.minute
                 business_end_min = 21 * 60
-                minutes_left = business_end_min - now_minutes
-                # Same-location bulk: one inbound drive + workload. Use the fallback
-                # until detailers are loaded; the per-window check uses real gaps.
-                required_minutes = fallback_gap_minutes() + workload_minutes
-                if minutes_left < required_minutes:
+                same_day_minutes_left = business_end_min - now_minutes
+                # Workload alone cannot fit. Inbound drive is checked after detailers load.
+                if same_day_minutes_left < workload_minutes:
                     return Response({
                         "error": "Too late for this volume today. Business closes at 9pm. Try fewer vehicles or another day.",
                         "available": False,
@@ -474,6 +473,12 @@ class AvailabilityView(APIView):
             bulk_drive = representative_bulk_gap(
                 detailer_list, latitude, longitude, target_date, business_start
             )
+            if same_day_minutes_left is not None and same_day_minutes_left < bulk_drive + workload_minutes:
+                return Response({
+                    "error": "Too late for this volume today. Business closes at 9pm. Try fewer vehicles or another day.",
+                    "available": False,
+                    "options": [],
+                }, status=status.HTTP_200_OK)
 
             def minutes_since_midnight(t):
                 return t.hour * 60 + t.minute
