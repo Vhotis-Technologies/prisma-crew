@@ -55,8 +55,8 @@ const LocationComponent = () => {
               variant="bodyMedium"
               style={[styles.helperText, { color: textColor }]}
             >
-              Search and select your home base address. Coordinates are required
-              so we can assign nearby jobs accurately.
+              Search and select your full home address. We store the pin as your
+              morning start point for the first job of the day.
             </StyledText>
 
             <AddressSearchInput

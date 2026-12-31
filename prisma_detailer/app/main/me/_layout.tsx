@@ -5,6 +5,7 @@ export default function MeLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="MeScreen" />
       <Stack.Screen name="JobHistoryScreen" />
+      <Stack.Screen name="HomeAddressScreen" />
     </Stack>
   );
 }

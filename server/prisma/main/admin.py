@@ -208,8 +208,8 @@ class JobFleetMaintenanceAdmin(admin.ModelAdmin):
 class DetailerAdmin(admin.ModelAdmin):
     """Detailer profiles, verification, and service area."""
 
-    list_display = ('user', 'rating', 'city', 'is_active', 'is_verified')
-    search_fields = ('user__first_name', 'user__last_name', 'user__email', 'city')
+    list_display = ('user', 'rating', 'city', 'home_address', 'is_active', 'is_verified')
+    search_fields = ('user__first_name', 'user__last_name', 'user__email', 'city', 'home_address')
     list_filter = ('is_active', 'is_verified', 'city')
 
 @admin.register(User)

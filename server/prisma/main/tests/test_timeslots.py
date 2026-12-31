@@ -17,19 +17,16 @@ class TimeSlotGenerationTests(SimpleTestCase):
     def setUp(self):
         self.view = AvailabilityView()
 
-    def test_slots_respect_duration_and_travel_buffer(self):
-        # Match production business hours on master (09:00–21:00).
+    def test_slots_step_every_fifteen_minutes(self):
         slots = self.view._generate_time_slots(
             time(9, 0),
             time(21, 0),
             service_duration=60,
-            travel_interval=30,
+            slot_step=15,
         )
         self.assertGreaterEqual(len(slots), 1)
         self.assertEqual(slots[0]["start_time"], "09:00")
-        # 60 min service + 30 min travel => next start 10:30
-        self.assertEqual(slots[1]["start_time"], "10:30")
-        # Final slot must finish by business end.
+        self.assertEqual(slots[1]["start_time"], "09:15")
         last_end = slots[-1]["end_time"]
         last_h, last_m = map(int, last_end.split(":"))
         self.assertLessEqual(last_h * 60 + last_m, 21 * 60)
@@ -39,7 +36,7 @@ class TimeSlotGenerationTests(SimpleTestCase):
             time(20, 30),
             time(21, 0),
             service_duration=60,
-            travel_interval=30,
+            slot_step=15,
         )
         self.assertEqual(slots, [])
 

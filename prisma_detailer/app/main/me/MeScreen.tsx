@@ -82,6 +82,12 @@ export default function MeScreen() {
             onPress={() => router.push(CrewRoutes.history)}
           />
           <LinkRow
+            icon="home-outline"
+            label="Home address"
+            hint="Morning start point for the first job of the day"
+            onPress={() => router.push(CrewRoutes.homeAddress)}
+          />
+          <LinkRow
             icon="notifications-outline"
             label="Notifications"
             onPress={() => router.push(CrewRoutes.notifications)}
