@@ -32,12 +32,17 @@ from main.tasks import (
 )
 from main.util.media_helper import stable_media_url_for_file
 from main.utils.detailer_matcher import find_detailers_for_location
+from main.utils.travel import (
+    detailer_can_take_slot,
+    is_bulk_sub,
+    minutes_of,
+    time_from_minutes,
+)
 from main.views.support.support_permission_access import SupportPermissionAccess
 
 logger = logging.getLogger(__name__)
 
 BLOCKED_JOB_STATUSES = ('in_progress', 'completed', 'cancelled')
-TRAVEL_BUFFER_MINUTES = 30
 
 
 def _detailer_image_url(detailer: Detailer):
@@ -66,44 +71,51 @@ def _serialize_detailer(detailer: Detailer) -> dict:
 
 def _minutes(t: time) -> int:
     """Convert a ``datetime.time`` to minutes since midnight."""
-    return t.hour * 60 + t.minute
+    return minutes_of(t)
 
 
 def _is_bulk_sub(ref: str) -> bool:
     """True when ``booking_reference`` ends with ``-N`` (bulk child job)."""
-    return bool(ref) and '-' in ref and ref.split('-')[-1].isdigit()
+    return is_bulk_sub(ref)
 
 
 def _job_window_minutes(job: Job) -> Tuple[int, int]:
-    """End-inclusive (start_min, end_min) for the job, with travel buffer for non-bulk jobs."""
+    """Occupied (start_min, end_min) for the job. Drive gaps are checked separately."""
     start_min = _minutes(job.appointment_time)
-    duration = int(getattr(job.service_type, 'duration', 60) or 60)
-    buffer_after = 0 if _is_bulk_sub(job.booking_reference) else TRAVEL_BUFFER_MINUTES
-    end_min = start_min + duration + buffer_after
-    return start_min, end_min
+    duration = job.slot_duration_minutes()
+    return start_min, start_min + duration
 
 
-def _detailer_has_conflict(detailer: Detailer, appointment_date, start_min: int, end_min: int) -> bool:
-    """True if detailer has any other accepted/in_progress/pending job overlapping [start, end)."""
-    other_jobs = Job.objects.filter(
-        primary_detailer=detailer,
-        appointment_date__date=appointment_date,
-        status__in=['pending', 'accepted', 'in_progress'],
-    ).select_related('service_type')
-    for other in other_jobs:
-        o_start, o_end = _job_window_minutes(other)
-        if start_min < o_end and end_min > o_start:
-            return True
-    unavail = Availability.objects.filter(detailer=detailer, date=appointment_date)
-    for u in unavail:
-        u_start = _minutes(u.start_time)
-        u_end = _minutes(u.end_time)
-        if start_min < u_end and end_min > u_start:
-            return True
-    from main.utils.valet_blocks import detailer_ids_blocked
-    slot_start = time((start_min // 60) % 24, start_min % 60)
-    slot_end = time((max(end_min, 0) // 60) % 24, max(end_min, 0) % 60)
-    return bool(detailer_ids_blocked([detailer.id], appointment_date, slot_start, slot_end, travel_buffer=0))
+def _detailer_has_conflict(
+    detailer: Detailer,
+    appointment_date,
+    start_min: int,
+    end_min: int,
+    customer_lat=None,
+    customer_lng=None,
+    exclude_job_id=None,
+) -> bool:
+    """True if the detailer cannot take this slot, including drive time both sides."""
+    from main.utils.valet_blocks import blocks_by_detailer
+
+    slot_start = time_from_minutes(start_min)
+    slot_end = time_from_minutes(end_min)
+    unavail = [
+        (row.start_time, row.end_time)
+        for row in Availability.objects.filter(detailer=detailer, date=appointment_date)
+    ]
+    valet_ranges = blocks_by_detailer([detailer.id], appointment_date).get(detailer.id, [])
+    return not detailer_can_take_slot(
+        detailer,
+        appointment_date,
+        slot_start,
+        slot_end,
+        customer_lat,
+        customer_lng,
+        exclude_job_id=exclude_job_id,
+        valet_ranges=valet_ranges,
+        unavail_windows=unavail,
+    )
 
 
 def _bulk_jobs_for_reference(booking_reference: str) -> List[Job]:
@@ -189,7 +201,15 @@ def _candidates_for_single_job(job: Job) -> List[dict]:
     for detailer in available:
         if detailer.id in excluded:
             continue
-        if _detailer_has_conflict(detailer, appointment_date, start_min, end_min):
+        if _detailer_has_conflict(
+            detailer,
+            appointment_date,
+            start_min,
+            end_min,
+            customer_lat=job.latitude,
+            customer_lng=job.longitude,
+            exclude_job_id=job.id,
+        ):
             continue
         candidates.append(_serialize_detailer(detailer))
     candidates.sort(key=lambda d: (-d['rating'], d['name']))
@@ -235,7 +255,14 @@ def _candidates_for_bulk(jobs: List[Job]) -> List[dict]:
     for detailer in available:
         if detailer.id in excluded:
             continue
-        if _detailer_has_conflict(detailer, appointment_date, env_start, env_end):
+        if _detailer_has_conflict(
+            detailer,
+            appointment_date,
+            env_start,
+            env_end,
+            customer_lat=head.latitude,
+            customer_lng=head.longitude,
+        ):
             continue
         candidates.append(_serialize_detailer(detailer))
     candidates.sort(key=lambda d: (-d['rating'], d['name']))
@@ -256,7 +283,15 @@ def _validate_new_team_for_single(
     for detailer in new_detailers:
         if not detailer.is_active or not detailer.is_available:
             return False, f"{detailer.user.get_full_name() if detailer.user else 'Detailer'} is not available."
-        if _detailer_has_conflict(detailer, appointment_date, start_min, end_min):
+        if _detailer_has_conflict(
+            detailer,
+            appointment_date,
+            start_min,
+            end_min,
+            customer_lat=job.latitude,
+            customer_lng=job.longitude,
+            exclude_job_id=job.id,
+        ):
             return False, f"{detailer.user.get_full_name() if detailer.user else 'Detailer'} is no longer free for this slot."
     return True, ''
 
@@ -273,7 +308,14 @@ def _validate_new_team_for_bulk(
     for detailer in new_detailers:
         if not detailer.is_active or not detailer.is_available:
             return False, f"{detailer.user.get_full_name() if detailer.user else 'Detailer'} is not available."
-        if _detailer_has_conflict(detailer, appointment_date, env_start, env_end):
+        if _detailer_has_conflict(
+            detailer,
+            appointment_date,
+            env_start,
+            env_end,
+            customer_lat=jobs[0].latitude,
+            customer_lng=jobs[0].longitude,
+        ):
             return False, f"{detailer.user.get_full_name() if detailer.user else 'Detailer'} is busy during the bulk window."
     by_index = [list(new_detailers) for _ in jobs]
     used_per_detailer: dict = {d.id: [] for d in new_detailers}

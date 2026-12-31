@@ -3,7 +3,10 @@
  */
 import { createApi } from "@reduxjs/toolkit/query/react";
 import axiosBaseQuery from "./baseQuery";
-import { DetailerStatisticsInterface } from "@/app/interfaces/ProfileInterfaces";
+import {
+  DetailerStatisticsInterface,
+  UserProfileProps,
+} from "@/app/interfaces/ProfileInterfaces";
 
 const profileApi = createApi({
   reducerPath: "profileApi",
@@ -56,6 +59,38 @@ const profileApi = createApi({
         data: { latitude, longitude },
       }),
     }),
+
+    /** Load the signed-in detailer profile, including home-base fields. */
+    getUserProfile: builder.query<{ user: UserProfileProps }, void>({
+      query: () => ({
+        url: "/api/v1/profile/get_user_profile/",
+        method: "GET",
+      }),
+    }),
+
+    /** Save the home address used as the first-job start point. */
+    updateHomeAddress: builder.mutation<
+      {
+        success: boolean;
+        home_address: string;
+        home_latitude: number;
+        home_longitude: number;
+      },
+      {
+        address: string;
+        city: string;
+        postcode: string;
+        country: string;
+        latitude: number;
+        longitude: number;
+      }
+    >({
+      query: (body) => ({
+        url: "/api/v1/profile/update_home_address/",
+        method: "POST",
+        data: body,
+      }),
+    }),
   }),
 });
 
@@ -65,5 +100,7 @@ export const {
   useUpdateEmailNotificationTokenMutation,
   useUpdateMarketingEmailTokenMutation,
   useUpdateLocationMutation,
+  useGetUserProfileQuery,
+  useUpdateHomeAddressMutation,
 } = profileApi;
 export default profileApi;

@@ -14,6 +14,13 @@ from rest_framework import status
 from main.permissions import ClientInternalPermission
 from main.models import Detailer, ServiceType, Job, Availability
 from main.utils.detailer_matcher import find_detailers_for_location
+from main.utils.travel import (
+    detailer_can_take_slot,
+    fallback_gap_minutes,
+    jobs_for_detailer,
+    prefetch_detailer_day,
+    representative_bulk_gap,
+)
 from main.utils.redis_geo import get_nearest_detailer_ids
 from main.utils.service_type import (
     AmbiguousServiceType,
@@ -71,54 +78,45 @@ class BookingView(APIView):
         appointment_time,
         appointment_end_time,
         service_duration,
-        travel_buffer=30,
+        travel_buffer=None,
+        customer_lat=None,
+        customer_lng=None,
     ):
         """
-        Return a list of detailers from available_detailers who have no conflicting
-        job for the given date and time slot (overlap check includes travel buffer).
+        Return detailers who can drive in, work the slot, and still reach the next job.
+
+        Express assignment uses this same check for every candidate, including the
+        second detailer. Jobs where the detailer is primary or on the M2M team count.
         """
         candidates = list(available_detailers[:40])
         if not candidates:
             return []
-        jobs_by_detailer = {}
-        day_jobs = Job.objects.filter(
-            primary_detailer_id__in=[d.id for d in candidates],
-            appointment_date__date=appointment_date,
-            status__in=['pending', 'accepted', 'in_progress'],
-        ).select_related('service_type')
-        for job in day_jobs:
-            jobs_by_detailer.setdefault(job.primary_detailer_id, []).append(job)
+        from main.models import Availability
+        from main.utils.valet_blocks import blocks_by_detailer
+
+        unavail_by_detailer = {}
+        for row in Availability.objects.filter(
+            detailer_id__in=[d.id for d in candidates],
+            date=appointment_date,
+        ):
+            unavail_by_detailer.setdefault(row.detailer_id, []).append((row.start_time, row.end_time))
+        valet_blocks = blocks_by_detailer([d.id for d in candidates], appointment_date)
         result = []
         for detailer in candidates:
-            conflicting_jobs = jobs_by_detailer.get(detailer.id, [])
-            has_conflict = False
-            for job in conflicting_jobs:
-                job_start = job.appointment_time
-                job_duration = job.slot_duration_minutes()
-                job_end_minutes = job_start.hour * 60 + job_start.minute + job_duration
-                job_end = time(job_end_minutes // 60, job_end_minutes % 60)
-                # Valet jobs sit inside a block and have no drive gap between cars.
-                job_buffer = 0 if job.valet_day_id else travel_buffer
-                job_end_with_buffer_minutes = job_end.hour * 60 + job_end.minute + job_buffer
-                job_end_with_buffer = time(
-                    job_end_with_buffer_minutes // 60,
-                    job_end_with_buffer_minutes % 60,
-                )
-                if appointment_time < job_end_with_buffer and appointment_end_time > job_start:
-                    has_conflict = True
-                    break
-            if not has_conflict:
+            day_jobs = jobs_for_detailer(detailer, appointment_date)
+            prefetch_detailer_day(detailer, appointment_date, (customer_lat, customer_lng), day_jobs)
+            if detailer_can_take_slot(
+                detailer,
+                appointment_date,
+                appointment_time,
+                appointment_end_time,
+                customer_lat,
+                customer_lng,
+                jobs=day_jobs,
+                valet_ranges=valet_blocks.get(detailer.id, []),
+                unavail_windows=unavail_by_detailer.get(detailer.id, []),
+            ):
                 result.append(detailer)
-        from main.utils.valet_blocks import detailer_ids_blocked
-        blocked_by_valet = detailer_ids_blocked(
-            [detailer.id for detailer in result],
-            appointment_date,
-            appointment_time,
-            appointment_end_time,
-            travel_buffer=travel_buffer,
-        )
-        if blocked_by_valet:
-            result = [detailer for detailer in result if detailer.id not in blocked_by_valet]
         return result
 
     def _create_valet_job(self, data, request_id, handler_started):
@@ -182,8 +180,11 @@ class BookingView(APIView):
             status__in=["pending", "accepted", "in_progress"],
         )
         slot_start_min = appointment_time.hour * 60 + appointment_time.minute
+        home_gap = fallback_gap_minutes()
         for other in others:
-            other_start, other_end = job_occupied_minutes(other, travel_buffer=0 if other.valet_day_id else 30)
+            other_start, other_end = job_occupied_minutes(
+                other, travel_buffer=0 if other.valet_day_id else home_gap
+            )
             if slot_start_min < other_end and end_minutes > other_start:
                 return Response({"success": False, "error": "That slot was just taken."}, status=400)
         when = datetime.combine(appointment_date, appointment_time, tzinfo=ZoneInfo("Europe/London"))
@@ -402,6 +403,8 @@ class BookingView(APIView):
                 appointment_time=appointment_time,
                 appointment_end_time=appointment_end_time,
                 service_duration=job_duration,
+                customer_lat=latitude,
+                customer_lng=longitude,
             )
             if not detailers_free_for_slot:
                 return Response({
@@ -424,6 +427,13 @@ class BookingView(APIView):
             if not detailers_to_assign:
                 need = 2 if is_express_service else 1
                 detailers_to_assign = detailers_free_for_slot[:need]
+
+            need = 2 if is_express_service else 1
+            if len(detailers_to_assign) < need:
+                return Response({
+                    "success": False,
+                    "error": "No detailers available for the specified time"
+                }, status=status.HTTP_400_BAD_REQUEST)
 
             primary_detailer = detailers_to_assign[0]
 
@@ -613,7 +623,7 @@ class BookingView(APIView):
         """
         Create multiple jobs for a bulk order: assign jobs to detailers by capacity within the given time window.
         - start_time/end_time come from the client (from check_bulk_capacity options). We treat start_time as
-          WINDOW start; first job is at start_time + 30 min (drive). So capacity check must return window start.
+          WINDOW start; first job is at start_time + inbound drive. So capacity check must return window start.
         - suggested_team_size: 1 = try to use one detailer for all; >=2 = use that many detailers.
         Payload: address, city, country, postcode, latitude, longitude, date, start_time, end_time,
                  service_type (name), number_of_vehicles, total_amount, client_name, client_phone,
@@ -678,7 +688,6 @@ class BookingView(APIView):
             else:
                 end_time = time(21, 0)
             from zoneinfo import ZoneInfo
-            travel_interval = 30  # drive before/after appointments (same-location bulk: no travel between jobs)
 
             # Using the suggested_team_size, we will assign the jobs to the detailers
             try:
@@ -713,6 +722,9 @@ class BookingView(APIView):
                     "error": "No available detailers found for this location. We are currently working to bring Prisma Car Care closer to you."
                 }, status=status.HTTP_400_BAD_REQUEST)
             detailer_list = list(detailers_qs)
+            travel_interval = representative_bulk_gap(
+                detailer_list, latitude, longitude, target_date, start_time
+            )
             existing_jobs = Job.objects.filter(
                 primary_detailer__in=detailer_list,
                 appointment_date__date=target_date,
@@ -726,7 +738,7 @@ class BookingView(APIView):
             # --- Window in minutes from midnight (client sends start_time/end_time from capacity check) ---
             start_minutes = start_time.hour * 60 + start_time.minute
             end_minutes = end_time.hour * 60 + end_time.minute
-            # We treat start_time as WINDOW start: first job is 30 min later (drive to first appointment)
+            # We treat start_time as WINDOW start: first job is inbound-drive later
             effective_start_minutes = start_minutes + travel_interval
             window_minutes = end_minutes - effective_start_minutes
             if window_minutes < slot_length_minutes:
@@ -1166,7 +1178,9 @@ class BookingView(APIView):
                 return Response({"error": "No available detailers for this location"}, status=status.HTTP_400_BAD_REQUEST)
             detailer_list = list(detailers_qs)
             from zoneinfo import ZoneInfo
-            travel_interval = 30
+            travel_interval = representative_bulk_gap(
+                detailer_list, latitude, longitude, target_date, start_time
+            )
             start_minutes = start_time.hour * 60 + start_time.minute
             end_minutes = end_time.hour * 60 + end_time.minute
             effective_start_minutes = start_minutes + travel_interval

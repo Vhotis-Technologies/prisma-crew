@@ -149,6 +149,11 @@ class Detailer(models.Model):
     country = models.CharField(max_length=55, blank=True, null=True)
     latitude = models.FloatField(blank=True, null=True)
     longitude = models.FloatField(blank=True, null=True)
+    # Home base used for the first job of the day. ``latitude``/``longitude``
+    # are overwritten with the phone GPS on login and must not be treated as home.
+    home_address = models.CharField(max_length=255, blank=True, null=True)
+    home_latitude = models.FloatField(blank=True, null=True)
+    home_longitude = models.FloatField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
     is_verified = models.BooleanField(default=False)
     is_available = models.BooleanField(default=True)

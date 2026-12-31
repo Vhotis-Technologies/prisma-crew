@@ -6,7 +6,7 @@ Detailer profile stats, notification preferences, and live location (Redis GEO).
 **GET actions:** ``get_profile_statistics``, ``get_user_profile``.
 
 **POST/PATCH actions:** ``update_push_notification_token``, ``update_email_notification_token``,
-``update_marketing_email_token``, ``update_location``.
+``update_marketing_email_token``, ``update_location``, ``update_home_address``.
 """
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -32,6 +32,7 @@ class ProfileView(APIView):
         "update_marketing_email_token": "_update_marketing_email_token",
         "get_user_profile": "_get_user_profile",
         "update_location": "_update_location",
+        "update_home_address": "_update_home_address",
     }
 
     def get(self, request, *args, **kwargs):
@@ -146,6 +147,9 @@ class ProfileView(APIView):
                     "country": detailer.country,
                     "latitude": detailer.latitude,
                     "longitude": detailer.longitude,
+                    "home_address": detailer.home_address,
+                    "home_latitude": detailer.home_latitude,
+                    "home_longitude": detailer.home_longitude,
                     "allow_push_notifications": user.allow_push_notifications,
                     "allow_email_notifications": user.allow_email_notifications,
                     "allow_marketing_emails": user.allow_marketing_emails,
@@ -253,7 +257,10 @@ class ProfileView(APIView):
 
     def _update_location(self, request):
         """
-        Update detailer latitude/longitude in DB and Redis GEO index.
+        Update live GPS latitude/longitude in DB and Redis GEO index.
+
+        Does not change home-base fields. Morning drive time uses home_latitude
+        and home_longitude, which this endpoint leaves alone.
 
         Args:
             request: Body ``latitude``, ``longitude`` floats.
@@ -300,3 +307,74 @@ class ProfileView(APIView):
             )
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def _update_home_address(self, request):
+        """
+        Save the detailer's home base from Places search.
+
+        GPS ``update_location`` must not overwrite these fields. Morning drive
+        time for the first job is measured from this pin.
+        """
+        try:
+            data = request.data or {}
+            address = (data.get("address") or "").strip()
+            city = (data.get("city") or "").strip()
+            postcode = (data.get("postcode") or data.get("post_code") or "").strip()
+            country = (data.get("country") or "").strip()
+            latitude = data.get("latitude")
+            longitude = data.get("longitude")
+            if not address or latitude is None or longitude is None:
+                return Response(
+                    {"error": "address, latitude and longitude are required from address search"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                lat_f = float(latitude)
+                lng_f = float(longitude)
+            except (TypeError, ValueError):
+                return Response(
+                    {"error": "latitude and longitude must be valid numbers from address search"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                detailer = Detailer.objects.get(user=request.user)
+            except Detailer.DoesNotExist:
+                return Response(
+                    {"error": "Detailer profile not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            parts = [address, city, postcode, country]
+            home_address = ", ".join(part for part in parts if part)[:255]
+            detailer.home_address = home_address
+            detailer.home_latitude = lat_f
+            detailer.home_longitude = lng_f
+            if address:
+                detailer.address = address[:120]
+            if city:
+                detailer.city = city[:55]
+            if postcode:
+                detailer.post_code = postcode[:10]
+            if country:
+                detailer.country = country[:55]
+            detailer.save(
+                update_fields=[
+                    "home_address",
+                    "home_latitude",
+                    "home_longitude",
+                    "address",
+                    "city",
+                    "post_code",
+                    "country",
+                ]
+            )
+            return Response(
+                {
+                    "success": True,
+                    "home_address": detailer.home_address,
+                    "home_latitude": detailer.home_latitude,
+                    "home_longitude": detailer.home_longitude,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

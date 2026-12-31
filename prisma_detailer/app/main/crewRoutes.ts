@@ -9,5 +9,6 @@ export const CrewRoutes = {
   settings: "/main/settings/SettingsScreen",
   notifications: "/main/settings/NotificationScreen",
   history: "/main/me/JobHistoryScreen",
+  homeAddress: "/main/me/HomeAddressScreen",
   supportChat: "/main/support/SupportChatScreen",
 } as const;
