@@ -18,6 +18,11 @@ export interface UserProfileProps {
   city?: string;
   post_code?: string;
   country?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  home_address?: string | null;
+  home_latitude?: number | null;
+  home_longitude?: number | null;
   allow_push_notifications?: boolean;
   allow_email_notifications?: boolean;
   allow_marketing_emails?: boolean;

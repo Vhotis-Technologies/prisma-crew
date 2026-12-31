@@ -124,6 +124,13 @@ class AuthenticationView(APIView):
                 username=credentials.get('email'),
             )
             user.save()
+            home_parts = [
+                credentials.get('address'),
+                credentials.get('city'),
+                credentials.get('postcode'),
+                credentials.get('country'),
+            ]
+            home_address = ", ".join(str(part).strip() for part in home_parts if part)
             profile = Detailer.objects.create(
                 user=user,
                 address=credentials.get('address'),
@@ -132,6 +139,9 @@ class AuthenticationView(APIView):
                 country=credentials.get('country'),
                 latitude=latitude,
                 longitude=longitude,
+                home_address=home_address[:255] if home_address else credentials.get('address'),
+                home_latitude=latitude,
+                home_longitude=longitude,
             )
 
             user.save()
@@ -161,6 +171,9 @@ class AuthenticationView(APIView):
                     'country': profile.country,
                     'latitude': profile.latitude,
                     'longitude': profile.longitude,
+                    'home_address': profile.home_address,
+                    'home_latitude': profile.home_latitude,
+                    'home_longitude': profile.home_longitude,
                 },
             }, status=status.HTTP_201_CREATED)
 

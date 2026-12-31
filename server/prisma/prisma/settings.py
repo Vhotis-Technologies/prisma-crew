@@ -496,6 +496,50 @@ CLIENT_SERVER_SECRET = (os.getenv('CLIENT_SERVER_SECRET') or '').strip()
 FIELD_ENCRYPTION_KEY = (os.getenv('FIELD_ENCRYPTION_KEY') or '').strip()
 # Google Places proxy for address autocomplete/details (detailer app).
 GOOGLE_PLACES_API_KEY = os.getenv('GOOGLE_PLACES_API_KEY', '')
+# Routes API for drive-time gaps. Falls back to the Places key when unset.
+GOOGLE_ROUTES_API_KEY = os.getenv('GOOGLE_ROUTES_API_KEY', '')
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == '':
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.getenv(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+# Drive-time gaps between home jobs. Flag off restores the old fixed 30 minutes.
+DRIVE_TIME_GAPS_ENABLED = _env_bool('DRIVE_TIME_GAPS_ENABLED', True)
+DRIVE_TIME_CUSHION_MINUTES = _env_int('DRIVE_TIME_CUSHION_MINUTES', 5)
+DRIVE_TIME_ROUND_TO_MINUTES = _env_int('DRIVE_TIME_ROUND_TO_MINUTES', 5)
+DRIVE_TIME_MIN_MINUTES = _env_int('DRIVE_TIME_MIN_MINUTES', 15)
+DRIVE_TIME_MAX_MINUTES = _env_int('DRIVE_TIME_MAX_MINUTES', 120)
+DRIVE_TIME_FALLBACK_MINUTES = _env_int('DRIVE_TIME_FALLBACK_MINUTES', 30)
+DRIVE_TIME_TIMEOUT_SECONDS = _env_float('DRIVE_TIME_TIMEOUT_SECONDS', 4)
+DRIVE_TIME_CACHE_TTL_SECONDS = _env_int('DRIVE_TIME_CACHE_TTL_SECONDS', 3600)
+DRIVE_TIME_COORD_DECIMALS = _env_int('DRIVE_TIME_COORD_DECIMALS', 3)
+DRIVE_TIME_HAVERSINE_ROAD_FACTOR = _env_float('DRIVE_TIME_HAVERSINE_ROAD_FACTOR', 1.4)
+DRIVE_TIME_URBAN_SPEED_KMH = _env_float('DRIVE_TIME_URBAN_SPEED_KMH', 25)
+SLOT_STEP_MINUTES = _env_int('SLOT_STEP_MINUTES', 15)
 
 # Pricing / tax: single source of truth is main.utils.business_constants
 # (VAT 13.5%, travel surcharge EUR 10). Do not hard-code these elsewhere.

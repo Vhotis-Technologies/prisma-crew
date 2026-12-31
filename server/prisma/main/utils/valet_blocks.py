@@ -1,8 +1,8 @@
 """
 Active valet-day blocks as busy intervals on a local calendar date.
 
-Home jobs keep their own 30-minute drive buffer. The block itself is only the
-valet window: drive at the start is already inside ``starts_at``.
+Home jobs keep their own drive buffer from ``main.utils.travel``. The block
+itself is only the valet window: drive at the start is already inside ``starts_at``.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from datetime import date, datetime, time, timedelta
 from django.utils import timezone
 
 from main.models import Job, ValetDayBlock
+from main.utils.travel import fallback_gap_minutes, is_bulk_sub
 
 
 def _minutes(value: time) -> int:
@@ -50,8 +51,10 @@ def proposed_slot_hits_block(block_start: int, block_end: int, slot_start: time,
     return start_min < block_end and end_min > block_start
 
 
-def detailer_ids_blocked(detailer_ids, on_date, slot_start: time, slot_end: time, travel_buffer: int = 30) -> set:
+def detailer_ids_blocked(detailer_ids, on_date, slot_start: time, slot_end: time, travel_buffer: int | None = None) -> set:
     """Detailers whose active valet block overlaps this home slot."""
+    if travel_buffer is None:
+        travel_buffer = fallback_gap_minutes()
     blocked = set()
     for detailer_id, ranges in blocks_by_detailer(detailer_ids, on_date).items():
         if any(proposed_slot_hits_block(start, end, slot_start, slot_end, travel_buffer) for start, end in ranges):
@@ -59,14 +62,14 @@ def detailer_ids_blocked(detailer_ids, on_date, slot_start: time, slot_end: time
     return blocked
 
 
-def job_occupied_minutes(job: Job, travel_buffer: int = 30) -> tuple[int, int]:
+def job_occupied_minutes(job: Job, travel_buffer: int | None = None) -> tuple[int, int]:
     """Local minutes a home or bulk job occupies, including drive time for a normal job."""
+    if travel_buffer is None:
+        travel_buffer = fallback_gap_minutes()
     start = _minutes(job.appointment_time)
     duration = job.slot_duration_minutes()
-    reference = job.booking_reference or ""
-    is_bulk_sub = "-" in reference and reference.split("-")[-1].isdigit()
     # The valet block already covers the window, including the opening drive.
-    if job.valet_day_id or is_bulk_sub:
+    if job.valet_day_id or is_bulk_sub(job.booking_reference):
         return start, start + duration
     return max(0, start - travel_buffer), start + duration + travel_buffer
 

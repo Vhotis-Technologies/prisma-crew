@@ -8,8 +8,9 @@ Detailer availability and client-facing slot APIs.
 
 **Authenticated GET/POST:** load/save unavailability, busy hours for a date.
 
-**Slot generation:** business hours 09:00–21:00, 30 min travel between slots; first bookable 09:00.
-Same-day requests never offer slots earlier than "now + travel interval"; past dates return no slots.
+**Slot generation:** business hours 09:00–21:00; candidate starts every ``SLOT_STEP_MINUTES``.
+Drive gaps come from ``main.utils.travel`` (Routes API, home base for the first job).
+Same-day requests never offer slots earlier than now plus the drive from home; past dates return no slots.
 """
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -18,6 +19,15 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.db.models import Q
 from main.models import Detailer, Availability, Job, ServiceType
 from main.utils.detailer_matcher import find_detailers_for_location
+from main.utils.travel import (
+    bulk_inbound_gap,
+    detailer_can_take_slot,
+    fallback_gap_minutes,
+    jobs_for_detailer,
+    prefetch_detailer_day,
+    representative_bulk_gap,
+    slot_step_minutes,
+)
 from datetime import datetime, time, timedelta
 from django.utils import timezone
 import json
@@ -252,21 +262,21 @@ class AvailabilityView(APIView):
             business_start = time(9, 0)
             first_slot_start = time(9, 0)
             business_end = time(21, 0)
-            travel_interval = 30
+            slot_step = slot_step_minutes()
 
-            # Same-day requests: don't offer slots that have already passed (or that a detailer
-            # couldn't reach in time). Clamp the first slot up to "now + travel_interval" so a
-            # request made after hours (or late in the day) naturally yields no/fewer slots
-            # instead of replaying the full static business-hours list regardless of the clock.
+            # Same-day requests: don't offer slots that have already passed. Per-detailer
+            # drive time from home (or the previous job) is applied in the clash check.
             today_local = timezone.localtime(timezone.now()).date()
             if target_date == today_local:
                 now_local = timezone.localtime(timezone.now())
                 now_minutes = now_local.hour * 60 + now_local.minute
-                earliest_minutes = now_minutes + travel_interval
                 first_slot_minutes = max(
                     first_slot_start.hour * 60 + first_slot_start.minute,
-                    earliest_minutes,
+                    now_minutes,
                 )
+                # Round up to the next slot step so we don't offer a start already underway.
+                if first_slot_minutes % slot_step:
+                    first_slot_minutes += slot_step - (first_slot_minutes % slot_step)
                 business_end_minutes = business_end.hour * 60 + business_end.minute
                 if first_slot_minutes >= business_end_minutes:
                     return Response({
@@ -280,12 +290,12 @@ class AvailabilityView(APIView):
                     "slots": [],
                 }, status=status.HTTP_200_OK)
 
-            # Generate candidate slots for the day (service duration + travel_interval between starts)
+            # Candidate starts every slot_step minutes; drive gaps are checked per detailer.
             all_slots = self._generate_time_slots(
                 first_slot_start,
                 business_end,
                 service_duration,
-                travel_interval,
+                slot_step,
             )
 
             # Availability table stores when detailers are NOT available (off work). Subtract those windows.
@@ -304,10 +314,13 @@ class AvailabilityView(APIView):
                 all_slots,
                 existing_jobs,
                 service_duration,
-                travel_interval,
+                slot_step,
                 detailers=list(detailers),
                 detailer_unavailability=detailer_unavailability,
                 on_date=target_date,
+                customer_lat=latitude,
+                customer_lng=longitude,
+                is_express=is_express_service,
             )
 
             if not available_slots:
@@ -382,6 +395,7 @@ class AvailabilityView(APIView):
             # Bulk booking branch: reject same-day bulk if not enough minutes left until 21:00
             business_end = time(21, 0)
             today = timezone.now().date()
+            same_day_minutes_left = None
             if target_date == today:
                 now_param = data.get('now')
                 if now_param:
@@ -397,17 +411,15 @@ class AvailabilityView(APIView):
                     now_dt = timezone.now()
                     now_minutes = now_dt.hour * 60 + now_dt.minute
                 business_end_min = 21 * 60
-                minutes_left = business_end_min - now_minutes
-                # Same-location bulk: one 30 min drive + workload
-                required_minutes = 30 + workload_minutes
-                if minutes_left < required_minutes:
+                same_day_minutes_left = business_end_min - now_minutes
+                # Workload alone cannot fit. Inbound drive is checked after detailers load.
+                if same_day_minutes_left < workload_minutes:
                     return Response({
                         "error": "Too late for this volume today. Business closes at 9pm. Try fewer vehicles or another day.",
                         "available": False,
                         "options": [],
                     }, status=status.HTTP_200_OK)
 
-            travel_interval = 30  # for existing jobs at other locations only
             # Same-location bulk: no travel between jobs; slot = duration only
             slot_length = service_duration
 
@@ -453,6 +465,21 @@ class AvailabilityView(APIView):
                 status__in=["accepted", "in_progress", "pending"],
             ).select_related("primary_detailer", "service_type")
 
+            detailer_list = list(detailers)
+            inbound_by_detailer = {
+                d.id: bulk_inbound_gap(d, latitude, longitude, target_date, business_start)
+                for d in detailer_list
+            }
+            bulk_drive = representative_bulk_gap(
+                detailer_list, latitude, longitude, target_date, business_start
+            )
+            if same_day_minutes_left is not None and same_day_minutes_left < bulk_drive + workload_minutes:
+                return Response({
+                    "error": "Too late for this volume today. Business closes at 9pm. Try fewer vehicles or another day.",
+                    "available": False,
+                    "options": [],
+                }, status=status.HTTP_200_OK)
+
             def minutes_since_midnight(t):
                 return t.hour * 60 + t.minute
 
@@ -478,13 +505,21 @@ class AvailabilityView(APIView):
                     overlap_end = min(b_end, end_min)
                     if overlap_end > overlap_start:
                         blocked.append((overlap_start, overlap_end))
-                jobs_for_detailer = existing_jobs.filter(primary_detailer_id=detailer_id)
-                for job in jobs_for_detailer:
+                inbound = inbound_by_detailer.get(detailer_id, fallback_gap_minutes())
+                jobs_here = existing_jobs.filter(primary_detailer_id=detailer_id)
+                for job in jobs_here:
                     j_start = minutes_since_midnight(job.appointment_time)
-                    j_dur = getattr(job.service_type, "duration", 60) or 60
-                    # Block from 30 min before job (drive to appointment) until job end + 30 min (travel after)
-                    j_block_start = max(0, j_start - travel_interval)
-                    j_end = j_start + j_dur + travel_interval
+                    j_dur = job.slot_duration_minutes()
+                    # Drive in before the job and out after it, using this detailer's inbound gap
+                    # as a conservative stand-in when neighbouring pins are unknown.
+                    j_block_start = max(0, j_start - inbound)
+                    is_bulk = (
+                        getattr(job, "booking_reference", "")
+                        and "-" in job.booking_reference
+                        and job.booking_reference.split("-")[-1].isdigit()
+                    )
+                    after = 0 if (job.valet_day_id or is_bulk) else inbound
+                    j_end = j_start + j_dur + after
                     overlap_start = max(j_block_start, start_min)
                     overlap_end = min(j_end, end_min)
                     if overlap_end > overlap_start:
@@ -550,33 +585,32 @@ class AvailabilityView(APIView):
                         break
                 if slots_covered < number_of_slots:
                     continue
-                # Busiest detailer needs: 30 min drive + (ceil(number_of_slots/team_size) * service_duration)
+                # Busiest detailer needs: inbound drive + (ceil(number_of_slots/team_size) * service_duration)
                 jobs_per_busiest = (number_of_slots + team_size - 1) // team_size
-                required_window_minutes = 30 + jobs_per_busiest * service_duration
+                required_window_minutes = bulk_drive + jobs_per_busiest * service_duration
                 if (w_end_min - w_start_min) < required_window_minutes:
                     continue
                 # Pick window start and estimated finish so create_bulk_booking gets the same convention:
-                # We return WINDOW START (not first job start). create_bulk_booking does effective_start = window_start + 30,
-                # so first job will be at window_start + 30. So we set best_start_time = segment start (e.g. 07:00),
-                # and end_min = window_start + 30 + jobs_per_busiest * service_duration (e.g. 17:30).
+                # We return WINDOW START (not first job start). create_bulk_booking adds the inbound drive,
+                # so first job will be at window_start + drive. So we set best_start_time = segment start.
                 busiest_idx = max(range(len(detailer_ids)), key=lambda i: max_contiguous_per_detailer[i])
                 busiest_detailer_id = detailer_ids[busiest_idx]
                 intervals = free_intervals_in_range(busiest_detailer_id, w_start, w_end)
                 window_start_min = None
                 for seg_start, seg_end in intervals:
                     if seg_end - seg_start >= required_window_minutes:
-                        # Return window start (seg_start); first job will be at seg_start + 30 in create_bulk_booking
+                        # Return window start (seg_start); first job will be at seg_start + drive in create_bulk_booking
                         window_start_min = seg_start
                         break
                 if window_start_min is None:
                     continue
-                # End of work = window start + 30 min drive + all jobs for busiest detailer
-                end_min = window_start_min + 30 + jobs_per_busiest * service_duration
+                # End of work = window start + inbound drive + all jobs for busiest detailer
+                end_min = window_start_min + bulk_drive + jobs_per_busiest * service_duration
                 end_min = min(end_min, w_end_min)
                 best_start_time = time(window_start_min // 60, window_start_min % 60).strftime('%H:%M')
                 estimated_finish_time = time(end_min // 60, end_min % 60).strftime('%H:%M')
                 # Debug: log what we're promising so it matches create_bulk_booking's effective window
-                effective_window_min = end_min - (window_start_min + 30)
+                effective_window_min = end_min - (window_start_min + bulk_drive)
                 slots_in_returned_window = effective_window_min // slot_length
                 print(
                     f"[check_bulk_capacity] option: window={window_name} best_start_time={best_start_time} "
@@ -610,53 +644,54 @@ class AvailabilityView(APIView):
                 "options": [],
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    def _generate_time_slots(self, start_time, end_time, service_duration, travel_interval):
+    def _generate_time_slots(self, start_time, end_time, service_duration, slot_step):
         """
-        Build contiguous bookable slots from start until business end.
+        Build candidate slots from start until business end.
 
         Args:
             start_time: First slot start (``time``).
             end_time: Business end (``time``).
             service_duration: Minutes per service.
-            travel_interval: Minutes gap after each slot ends before next start.
+            slot_step: Minutes between candidate start times.
 
         Returns:
             List of ``{start_time, end_time, is_available}`` dicts (HH:MM strings).
         """
         slots = []
         current_time = start_time
-        
+        slot_step = max(1, int(slot_step or slot_step_minutes()))
+
         while current_time < end_time:
-            # Calculate end time for this slot
             start_minutes = current_time.hour * 60 + current_time.minute
             end_minutes = start_minutes + service_duration
-            
-            # Check if this slot would extend beyond business hours
+
             if end_minutes > (end_time.hour * 60 + end_time.minute):
                 break
-                
+
             end_time_slot = time(end_minutes // 60, end_minutes % 60)
-            
+
             slots.append({
                 "start_time": current_time.strftime("%H:%M"),
                 "end_time": end_time_slot.strftime("%H:%M"),
                 "is_available": True
             })
-            
-            next_start_minutes = end_minutes + travel_interval
+
+            next_start_minutes = start_minutes + slot_step
+            if next_start_minutes >= 24 * 60:
+                break
             current_time = time(next_start_minutes // 60, next_start_minutes % 60)
-        
+
         return slots
     
 
-    def _generate_slots_from_availability(self, detailer_availability, service_duration, travel_interval):
+    def _generate_slots_from_availability(self, detailer_availability, service_duration, slot_step):
         """
         Legacy helper: expand per-detailer availability rows into slot dicts (deduped by time range).
 
         Args:
             detailer_availability: Iterable of ``Availability`` rows.
             service_duration: Minutes per service.
-            travel_interval: Minutes between slot starts.
+            slot_step: Minutes between candidate slot starts.
 
         Returns:
             Unique sorted slot dicts with ``detailer_id`` / ``detailer_name``.
@@ -669,7 +704,7 @@ class AvailabilityView(APIView):
                 availability.start_time,
                 availability.end_time,
                 service_duration,
-                travel_interval
+                slot_step
             )
             
             # Add detailer info to each slot
@@ -701,9 +736,13 @@ class AvailabilityView(APIView):
         detailers=None,
         detailer_unavailability=None,
         on_date=None,
+        customer_lat=None,
+        customer_lng=None,
+        is_express=False,
     ):
         """
-        Keep a slot if at least one detailer is free (no unavailability, no job) at that time.
+        Keep a slot if enough detailers can drive in, work, and still reach the next job.
+        Express needs two free detailers.
         """
         detailers = detailers or []
         detailer_unavailability = list(detailer_unavailability or [])
@@ -714,42 +753,43 @@ class AvailabilityView(APIView):
                 unavail_by_detailer[did] = []
             unavail_by_detailer[did].append((u.start_time, u.end_time))
 
-        from main.utils.valet_blocks import blocks_by_detailer, proposed_slot_hits_block
+        from main.utils.valet_blocks import blocks_by_detailer
         valet_blocks = blocks_by_detailer([detailer.pk for detailer in detailers], on_date) if on_date else {}
+        jobs_by_detailer = {}
+        if on_date:
+            for detailer in detailers:
+                day_jobs = jobs_for_detailer(detailer, on_date)
+                jobs_by_detailer[detailer.pk] = day_jobs
+                prefetch_detailer_day(detailer, on_date, (customer_lat, customer_lng), day_jobs)
 
+        needed = 2 if is_express else 1
         available_slots = []
         for slot in all_slots:
             slot_start = datetime.strptime(slot["start_time"], "%H:%M").time()
             slot_end = datetime.strptime(slot["end_time"], "%H:%M").time()
-
+            free_count = 0
             for detailer in detailers:
                 did = detailer.pk
                 unavail_windows = unavail_by_detailer.get(did, [])
-                if any(slot_start < u_end and slot_end > u_start for u_start, u_end in unavail_windows):
-                    continue
-                detailer_jobs = existing_jobs.filter(primary_detailer_id=did)
-                in_job = False
-                for job in detailer_jobs:
-                    job_start = job.appointment_time
-                    js = job_start.hour * 60 + job_start.minute
-                    job_duration = getattr(job.service_type, 'duration', None) or 60
-                    je = js + job_duration + travel_interval
-                    job_end = time(je // 60, je % 60)
-                    if slot_start < job_end and slot_end > job_start:
-                        in_job = True
+                if detailer_can_take_slot(
+                    detailer,
+                    on_date,
+                    slot_start,
+                    slot_end,
+                    customer_lat,
+                    customer_lng,
+                    jobs=jobs_by_detailer.get(did),
+                    valet_ranges=valet_blocks.get(did, []),
+                    unavail_windows=unavail_windows,
+                ):
+                    free_count += 1
+                    if free_count >= needed:
+                        available_slots.append({
+                            "start_time": slot["start_time"],
+                            "end_time": slot["end_time"],
+                            "is_available": True,
+                        })
                         break
-                if not in_job:
-                    for block_start, block_end in valet_blocks.get(did, []):
-                        if proposed_slot_hits_block(block_start, block_end, slot_start, slot_end, travel_interval):
-                            in_job = True
-                            break
-                if not in_job:
-                    available_slots.append({
-                        "start_time": slot["start_time"],
-                        "end_time": slot["end_time"],
-                        "is_available": True,
-                    })
-                    break
         return available_slots
     
 

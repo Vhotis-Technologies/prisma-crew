@@ -9,9 +9,7 @@ from django.utils import timezone
 
 from main.models import Detailer, Job
 from main.utils.detailer_matcher import find_detailers_for_location
-
-
-TRAVEL_BUFFER_MINUTES = 30
+from main.utils.travel import detailer_can_take_slot
 
 
 def _parse_date_and_time(new_date, new_time):
@@ -43,27 +41,36 @@ def _parse_date_and_time(new_date, new_time):
     return target_date, appointment_time
 
 
-def _detailer_free_for_slot(detailer, target_date, slot_start_time, slot_end_time, exclude_job_id, travel_buffer=30):
-    """Return True if detailer has no conflicting job on target_date for the slot (excluding exclude_job_id)."""
-    from main.models import Job
-    conflicting = Job.objects.filter(
-        primary_detailer=detailer,
-        appointment_date__date=target_date,
-        status__in=["pending", "accepted", "in_progress"],
-    ).exclude(id=exclude_job_id).select_related("service_type")
-    for j in conflicting:
-        job_start = j.appointment_time
-        job_duration = getattr(j.service_type, "duration", None) or 60
-        job_end_minutes = job_start.hour * 60 + job_start.minute + job_duration
-        job_end = time(job_end_minutes // 60, job_end_minutes % 60)
-        job_end_with_buffer_minutes = job_end.hour * 60 + job_end.minute + travel_buffer
-        job_end_with_buffer = time(
-            job_end_with_buffer_minutes // 60,
-            job_end_with_buffer_minutes % 60,
-        )
-        if slot_start_time < job_end_with_buffer and slot_end_time > job_start:
-            return False
-    return True
+def _detailer_free_for_slot(
+    detailer,
+    target_date,
+    slot_start_time,
+    slot_end_time,
+    exclude_job_id,
+    travel_buffer=None,
+    customer_lat=None,
+    customer_lng=None,
+):
+    """Return True if detailer can take the slot, including drive time both sides."""
+    from main.models import Availability
+    from main.utils.valet_blocks import blocks_by_detailer
+
+    unavail = [
+        (row.start_time, row.end_time)
+        for row in Availability.objects.filter(detailer=detailer, date=target_date)
+    ]
+    valet_ranges = blocks_by_detailer([detailer.id], target_date).get(detailer.id, [])
+    return detailer_can_take_slot(
+        detailer,
+        target_date,
+        slot_start_time,
+        slot_end_time,
+        customer_lat,
+        customer_lng,
+        exclude_job_id=exclude_job_id,
+        valet_ranges=valet_ranges,
+        unavail_windows=unavail,
+    )
 
 
 def get_detailer_for_reschedule(
@@ -130,7 +137,8 @@ def get_detailer_for_reschedule(
             appointment_time,
             appointment_end_time,
             job.id,
-            travel_buffer=TRAVEL_BUFFER_MINUTES,
+            customer_lat=lat,
+            customer_lng=lng,
         ):
             return detailer, target_date, appointment_time, None
     return None, None, None, "No detailer free for the new slot"
